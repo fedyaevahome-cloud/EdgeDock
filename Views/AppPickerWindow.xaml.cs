@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using EdgeDock.Models;
 using EdgeDock.Services;
 using Microsoft.Win32;
@@ -16,12 +17,14 @@ public partial class AppPickerWindow : Window
     {
         public string Name { get; init; } = string.Empty;
         public string TargetPath { get; init; } = string.Empty;
-        public string Source { get; init; } = string.Empty;
+        public string Category { get; init; } = "Программы";
+        public ImageSource? Icon { get; set; }
         public bool IsSelected { get; set; }
     }
 
     private readonly CancellationTokenSource _cts = new();
     private List<SelectableApp> _allApps = new();
+    private string _activeCategory = "Все";
 
     public List<ShortcutItem> SelectedItems { get; } = new();
 
@@ -48,10 +51,13 @@ public partial class AppPickerWindow : Window
             {
                 Name = a.Name,
                 TargetPath = a.TargetPath,
-                Source = a.Source
+                Category = a.Category,
+                Icon = IconExtractorService.GetIcon(a.TargetPath, isFolder: false)
             }).ToList();
 
-            ApplyFilter(SearchBox.Text);
+            BuildCategoryChips();
+            ApplyFilter();
+
             StatusText.Visibility = _allApps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             if (_allApps.Count == 0)
                 StatusText.Text = "Приложения не найдены.";
@@ -63,19 +69,88 @@ public partial class AppPickerWindow : Window
         }
     }
 
-    private void ApplyFilter(string query)
+    private void BuildCategoryChips()
     {
-        string q = (query ?? string.Empty).Trim();
-        var filtered = string.IsNullOrEmpty(q)
-            ? _allApps
-            : _allApps.Where(a => a.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)).ToList();
+        CategoryPanel.Children.Clear();
+        var cats = new List<string> { "Все" };
+        cats.AddRange(_allApps.Select(a => a.Category).Distinct().OrderBy(c => c));
 
-        AppsList.ItemsSource = filtered;
+        foreach (string cat in cats)
+        {
+            bool active = string.Equals(_activeCategory, cat, StringComparison.OrdinalIgnoreCase);
+            var chip = new Button
+            {
+                Content = cat,
+                Margin = new Thickness(0, 0, 6, 6),
+                Padding = new Thickness(10, 4, 10, 4),
+                FontSize = 11.5,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Background = active
+                    ? new SolidColorBrush(Color.FromRgb(0x60, 0xCD, 0xFF))
+                    : new SolidColorBrush(Color.FromRgb(0x2C, 0x2C, 0x32)),
+                Foreground = active
+                    ? new SolidColorBrush(Color.FromRgb(0x11, 0x11, 0x11))
+                    : Brushes.White,
+                BorderThickness = new Thickness(0),
+                Template = BuildChipTemplate()
+            };
+            chip.Click += (_, _) =>
+            {
+                _activeCategory = cat;
+                BuildCategoryChips();
+                ApplyFilter();
+            };
+            CategoryPanel.Children.Add(chip);
+        }
     }
 
-    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    private static ControlTemplate BuildChipTemplate()
     {
-        ApplyFilter(SearchBox.Text);
+        var borderFactory = new FrameworkElementFactory(typeof(Border));
+        borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
+        borderFactory.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(BackgroundProperty));
+        borderFactory.SetValue(Border.PaddingProperty, new TemplateBindingExtension(PaddingProperty));
+        var content = new FrameworkElementFactory(typeof(ContentPresenter));
+        content.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        content.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        borderFactory.AppendChild(content);
+        return new ControlTemplate(typeof(Button)) { VisualTree = borderFactory };
+    }
+
+    private void ApplyFilter()
+    {
+        string q = (SearchBox.Text ?? string.Empty).Trim();
+        SearchPlaceholder.Visibility = string.IsNullOrEmpty(q) ? Visibility.Visible : Visibility.Collapsed;
+        ClearSearchBtn.Visibility = string.IsNullOrEmpty(q) ? Visibility.Collapsed : Visibility.Visible;
+
+        IEnumerable<SelectableApp> query = _allApps;
+
+        if (!string.Equals(_activeCategory, "Все", StringComparison.OrdinalIgnoreCase))
+            query = query.Where(a => string.Equals(a.Category, _activeCategory, StringComparison.OrdinalIgnoreCase));
+
+        if (!string.IsNullOrEmpty(q))
+            query = query.Where(a => a.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase));
+
+        var filtered = query.ToList();
+        AppsList.ItemsSource = filtered;
+        UpdateSummary(filtered.Count);
+    }
+
+    private void UpdateSummary(int shownCount)
+    {
+        int selectedCount = _allApps.Count(a => a.IsSelected);
+        SummaryText.Text = $"Показано: {shownCount} из {_allApps.Count} • Выбрано: {selectedCount}";
+        AddButton.Content = selectedCount > 0 ? $"Добавить ({selectedCount})" : "Добавить";
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
+
+    private void ClearSearch_Click(object sender, RoutedEventArgs e) => SearchBox.Clear();
+
+    private void AppCheck_Click(object sender, RoutedEventArgs e)
+    {
+        int shown = AppsList.Items.Count;
+        UpdateSummary(shown);
     }
 
     private void PickFile_Click(object sender, RoutedEventArgs e)

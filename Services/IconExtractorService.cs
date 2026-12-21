@@ -39,6 +39,14 @@ public static class IconExtractorService
         uint cbSizeFileInfo,
         uint uFlags);
 
+    [DllImport("shell32.dll", CharSet = CharSet.Auto)]
+    private static extern uint ExtractIconEx(
+        string lpszFile,
+        int nIconIndex,
+        out IntPtr phiconLarge,
+        out IntPtr phiconSmall,
+        uint nIcons);
+
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
@@ -51,10 +59,63 @@ public static class IconExtractorService
             return cached;
 
         if (Cache.Count >= MaxCacheEntries)
-        {
             ClearCache();
-        }
 
+        IntPtr hIcon = IntPtr.Zero;
+
+        try
+        {
+            // 1. Основной способ: SHGetFileInfo
+            hIcon = TryGetShellIcon(path, isFolder, useFileAttributes: isFolder);
+
+            // 2. Если для реального файла вернуло пусто — пробуем по расширению (SHGFI_USEFILEATTRIBUTES)
+            if (hIcon == IntPtr.Zero && !isFolder)
+                hIcon = TryGetShellIcon(path, isFolder: false, useFileAttributes: true);
+
+            // 3. Резервный способ: ExtractIconEx для .exe / .ico
+            if (hIcon == IntPtr.Zero && !isFolder && File.Exists(path))
+            {
+                string ext = Path.GetExtension(path);
+                if (string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ext, ".ico", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (ExtractIconEx(path, 0, out IntPtr large, out IntPtr small, 1) > 0)
+                    {
+                        if (small != IntPtr.Zero) DestroyIcon(small);
+                        hIcon = large;
+                    }
+                }
+            }
+
+            if (hIcon == IntPtr.Zero)
+                return null;
+
+            var rawSource = Imaging.CreateBitmapSourceFromHIcon(
+                hIcon,
+                Int32Rect.Empty,
+                BitmapSizeOptions.FromWidthAndHeight(48, 48));
+
+            // Приводим к Pbgra32 (преумноженная альфа) — гарантирует корректный рендер
+            // поверх стекла Windows 11 DWM / WindowChrome и в прозрачных окнах.
+            var converted = new FormatConvertedBitmap(rawSource, PixelFormats.Pbgra32, null, 0);
+            converted.Freeze();
+
+            Cache[key] = converted;
+            return converted;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (hIcon != IntPtr.Zero)
+                DestroyIcon(hIcon);
+        }
+    }
+
+    private static IntPtr TryGetShellIcon(string path, bool isFolder, bool useFileAttributes)
+    {
         var info = new SHFILEINFO();
         uint flags = SHGFI_ICON | SHGFI_LARGEICON;
         uint attrs = 0;
@@ -64,35 +125,14 @@ public static class IconExtractorService
             flags |= SHGFI_USEFILEATTRIBUTES;
             attrs = FILE_ATTRIBUTE_DIRECTORY;
         }
-        else if (!File.Exists(path) && !Directory.Exists(path))
+        else if (useFileAttributes || (!File.Exists(path) && !Directory.Exists(path)))
         {
             flags |= SHGFI_USEFILEATTRIBUTES;
             attrs = FILE_ATTRIBUTE_NORMAL;
         }
 
         IntPtr result = SHGetFileInfo(path, attrs, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), flags);
-        if (result == IntPtr.Zero || info.hIcon == IntPtr.Zero)
-            return null;
-
-        try
-        {
-            var source = Imaging.CreateBitmapSourceFromHIcon(
-                info.hIcon,
-                Int32Rect.Empty,
-                BitmapSizeOptions.FromWidthAndHeight(32, 32));
-            source.Freeze();
-            Cache[key] = source;
-            return source;
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            // Обязательно освобождаем GDI-хэндл, чтобы исключить утечки памяти
-            DestroyIcon(info.hIcon);
-        }
+        return result != IntPtr.Zero ? info.hIcon : IntPtr.Zero;
     }
 
     public static void ClearCache()

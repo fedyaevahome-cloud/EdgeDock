@@ -8,10 +8,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>EdgeDock</AssemblyName>
     <RootNamespace>EdgeDock</RootNamespace>
-    <Version>2.6.0</Version>
-    <Company>[Ваше имя]</Company>
+    <Version>3.0.0</Version>
+    <Company>[Fedyaevas.com]</Company>
     <Product>EdgeDock</Product>
-    <Copyright>Copyright (c) 2026 [Ваше имя]</Copyright>
+    <Copyright>Copyright (c) 2026 [Fedyaevas.com]</Copyright>
     <Authors>EdgeDock</Authors>
     <Description>Лёгкая выдвижная панель быстрого доступа для Windows 11</Description>
     <ApplicationIcon>Assets\EdgeDock.ico</ApplicationIcon>

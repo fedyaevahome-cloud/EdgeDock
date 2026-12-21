@@ -4,6 +4,15 @@
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
         <SolidColorBrush x:Key="AccentBrush" Color="#60CDFF"/>
+        <FontFamily x:Key="Win11Font">Segoe UI Variable Text, Segoe UI Variable, Segoe UI</FontFamily>
+        <Style TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource Win11Font}"/>
+            <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+            <Setter Property="TextOptions.TextRenderingMode" Value="ClearType"/>
+        </Style>
+        <Style TargetType="Control">
+            <Setter Property="FontFamily" Value="{StaticResource Win11Font}"/>
+        </Style>
 
         <!-- Скруглённая кнопка в стиле Windows 11 Fluent -->
         <Style x:Key="FluentIconButton" TargetType="Button">

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using EdgeDock.Models;
 using EdgeDock.Services;
 using Microsoft.Win32;
@@ -10,34 +11,40 @@ namespace EdgeDock.Views;
 public partial class SettingsWindow : Window
 {
     private AppConfig _workingConfig;
-    private readonly Action<AppConfig> _onLivePreview;
-    private readonly Action<AppConfig> _onSave;
-    private readonly Action _onCancel;
+    private readonly Action<AppConfig> _onApplyAndSave;
     private readonly Action _onExitApp;
+    private readonly DispatcherTimer _saveDebounceTimer;
     private bool _isLoading = true;
-    private bool _saved;
+    private bool _hasPendingSave;
 
     public SettingsWindow(
         AppConfig currentConfig,
-        Action<AppConfig> onLivePreview,
-        Action<AppConfig> onSave,
-        Action onCancel,
+        Action<AppConfig> onApplyAndSave,
         Action onExitApp)
     {
         _isLoading = true;
         _workingConfig = currentConfig;
-        _onLivePreview = onLivePreview;
-        _onSave = onSave;
-        _onCancel = onCancel;
+        _onApplyAndSave = onApplyAndSave;
         _onExitApp = onExitApp;
+
+        _saveDebounceTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(180)
+        };
+        _saveDebounceTimer.Tick += (_, _) =>
+        {
+            _saveDebounceTimer.Stop();
+            FlushSave();
+        };
 
         InitializeComponent();
 
         SourceInitialized += (_, _) => Win11Interop.ApplyWindows11Style(this, isDark: true, useAcrylic: false);
         Closed += (_, _) =>
         {
-            if (!_saved)
-                _onCancel?.Invoke();
+            _saveDebounceTimer.Stop();
+            if (_hasPendingSave)
+                FlushSave();
         };
         LoadValues();
     }
@@ -77,7 +84,7 @@ public partial class SettingsWindow : Window
             UpdateColorPreview();
 
             OpacitySlider.Value = Math.Clamp(Math.Round((1.0 - _workingConfig.Opacity) * 100), 0, 80);
-            IconSizeSlider.Value = Math.Clamp(_workingConfig.IconSize, 16, 64);
+            UpdateIconPresetButtons(_workingConfig.IconSize);
             WidthSlider.Value = Math.Clamp(_workingConfig.PanelWidth, 260, 480);
             HideDelaySlider.Value = Math.Clamp(_workingConfig.AutoHideDelayMs, 100, 3000);
 
@@ -87,7 +94,6 @@ public partial class SettingsWindow : Window
             HotkeyCheck.IsChecked = _workingConfig.EnableGlobalHotkey;
 
             OpacityValueText.Text = $"{Math.Round(OpacitySlider.Value)}%";
-            IconSizeValueText.Text = $"{Math.Round(IconSizeSlider.Value)} px";
             WidthValueText.Text = $"{Math.Round(WidthSlider.Value)} px";
             HideDelayText.Text = $"{Math.Round(HideDelaySlider.Value)} мс";
 
@@ -103,7 +109,7 @@ public partial class SettingsWindow : Window
     {
         if (_isLoading || _workingConfig is null || EdgeLeftRadio is null || LayoutCombo is null ||
             CustomColorRadio is null || HexColorBox is null || AccentHexBox is null ||
-            OpacitySlider is null || IconSizeSlider is null || WidthSlider is null ||
+            OpacitySlider is null || WidthSlider is null ||
             HideDelaySlider is null || AutoStartCheck is null || EdgeIndicatorCheck is null ||
             SearchBarCheck is null || HotkeyCheck is null)
             return;
@@ -135,7 +141,6 @@ public partial class SettingsWindow : Window
             : AccentHexBox.Text.Trim();
 
         _workingConfig.Opacity = Math.Round(1.0 - (OpacitySlider.Value / 100.0), 2);
-        _workingConfig.IconSize = (int)Math.Round(IconSizeSlider.Value);
         _workingConfig.PanelWidth = (int)Math.Round(WidthSlider.Value);
         _workingConfig.AutoHideDelayMs = (int)Math.Round(HideDelaySlider.Value);
         _workingConfig.StartWithWindows = AutoStartCheck.IsChecked == true;
@@ -144,11 +149,20 @@ public partial class SettingsWindow : Window
         _workingConfig.EnableGlobalHotkey = HotkeyCheck.IsChecked == true;
     }
 
-    private void PushLivePreview()
+    private void ScheduleApplyAndSave()
     {
         if (_isLoading) return;
         SyncUiToWorkingConfig();
-        _onLivePreview?.Invoke(_workingConfig);
+        _hasPendingSave = true;
+        _saveDebounceTimer.Stop();
+        _saveDebounceTimer.Start();
+    }
+
+    private void FlushSave()
+    {
+        if (_workingConfig is null) return;
+        _hasPendingSave = false;
+        _onApplyAndSave?.Invoke(_workingConfig);
     }
 
     private void UpdateCustomColorVisibility()
@@ -157,12 +171,12 @@ public partial class SettingsWindow : Window
             CustomColorPanel.IsEnabled = CustomColorRadio?.IsChecked == true;
     }
 
-    private void LiveControl_Changed(object sender, RoutedEventArgs e) => PushLivePreview();
+    private void LiveControl_Changed(object sender, RoutedEventArgs e) => ScheduleApplyAndSave();
 
     private void ColorMode_Changed(object sender, RoutedEventArgs e)
     {
         UpdateCustomColorVisibility();
-        PushLivePreview();
+        ScheduleApplyAndSave();
     }
 
     private void ColorPreset_Click(object sender, RoutedEventArgs e)
@@ -171,7 +185,7 @@ public partial class SettingsWindow : Window
         {
             CustomColorRadio.IsChecked = true;
             HexColorBox.Text = hex;
-            PushLivePreview();
+            ScheduleApplyAndSave();
         }
     }
 
@@ -180,17 +194,17 @@ public partial class SettingsWindow : Window
         if (sender is Button btn && btn.Tag is string hex)
         {
             AccentHexBox.Text = hex;
-            PushLivePreview();
+            ScheduleApplyAndSave();
         }
     }
 
     private void HexColorBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         UpdateColorPreview();
-        PushLivePreview();
+        ScheduleApplyAndSave();
     }
 
-    private void AccentHexBox_TextChanged(object sender, TextChangedEventArgs e) => PushLivePreview();
+    private void AccentHexBox_TextChanged(object sender, TextChangedEventArgs e) => ScheduleApplyAndSave();
 
     private void UpdateColorPreview()
     {
@@ -203,28 +217,56 @@ public partial class SettingsWindow : Window
     {
         if (OpacityValueText is not null)
             OpacityValueText.Text = $"{Math.Round(e.NewValue)}%";
-        PushLivePreview();
+        ScheduleApplyAndSave();
     }
 
-    private void IconSizeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void IconPreset_Click(object sender, RoutedEventArgs e)
     {
-        if (IconSizeValueText is not null)
-            IconSizeValueText.Text = $"{Math.Round(e.NewValue)} px";
-        PushLivePreview();
+        if (sender is Button btn && int.TryParse(btn.Tag?.ToString(), out int size))
+        {
+            _workingConfig.IconSize = size;
+            UpdateIconPresetButtons(size);
+            ScheduleApplyAndSave();
+        }
+    }
+
+    private void UpdateIconPresetButtons(int size)
+    {
+        int snapped = size switch
+        {
+            <= 27 => 24,
+            <= 35 => 32,
+            <= 43 => 40,
+            _ => 48
+        };
+
+        Button[] btns = { IconSmallBtn, IconMediumBtn, IconLargeBtn, IconXLargeBtn };
+        foreach (var b in btns)
+        {
+            if (b is null) continue;
+            bool active = int.TryParse(b.Tag?.ToString(), out int t) && t == snapped;
+            b.Background = active
+                ? new SolidColorBrush(Color.FromRgb(0x60, 0xCD, 0xFF))
+                : new SolidColorBrush(Color.FromRgb(0x36, 0x36, 0x3C));
+            b.Foreground = active
+                ? new SolidColorBrush(Color.FromRgb(0x11, 0x11, 0x11))
+                : Brushes.White;
+            b.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+        }
     }
 
     private void WidthSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (WidthValueText is not null)
             WidthValueText.Text = $"{Math.Round(e.NewValue)} px";
-        PushLivePreview();
+        ScheduleApplyAndSave();
     }
 
     private void HideDelaySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (HideDelayText is not null)
             HideDelayText.Text = $"{Math.Round(e.NewValue)} мс";
-        PushLivePreview();
+        ScheduleApplyAndSave();
     }
 
     private void Export_Click(object sender, RoutedEventArgs e)
@@ -268,7 +310,7 @@ public partial class SettingsWindow : Window
                 {
                     _workingConfig = imported;
                     LoadValues();
-                    _onLivePreview?.Invoke(_workingConfig);
+                    FlushSave();
                     MessageBox.Show("Настройки успешно импортированы.", "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
             }
@@ -279,23 +321,12 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void Save_Click(object sender, RoutedEventArgs e)
-    {
-        SyncUiToWorkingConfig();
-        _saved = true;
-        _onSave?.Invoke(_workingConfig);
-        Close();
-    }
-
-    private void Cancel_Click(object sender, RoutedEventArgs e)
-    {
-        _saved = false;
-        Close();
-    }
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
     private void ExitApp_Click(object sender, RoutedEventArgs e)
     {
-        _saved = true;
+        _hasPendingSave = false;
+        _saveDebounceTimer.Stop();
         Close();
         _onExitApp?.Invoke();
     }

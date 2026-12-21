@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -24,6 +25,11 @@ public partial class DockPanelWindow : Window
     private readonly DispatcherTimer _hideTimer;
     private readonly DispatcherTimer _watcherDebounceTimer;
     private readonly List<FileSystemWatcher> _watchers = new();
+    private HwndSource? _hwndSource;
+    private readonly DispatcherTimer _themeChangeDebounceTimer;
+    private const int WM_SETTINGCHANGE = 0x001A;
+    private const int WM_THEMECHANGED = 0x031A;
+    private const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
 
     private bool _allowClose;
     private bool _isDialogOpen;
@@ -37,6 +43,10 @@ public partial class DockPanelWindow : Window
     private Brush _cardHover = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
     private Brush _groupBg = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
     private string _searchQuery = string.Empty;
+    private const string InternalDragFormat = "EdgeDockShortcutMove";
+    private Point _dragStartPoint;
+    private ShortcutItem? _draggedItem;
+    private ShortcutGroup? _draggedFromGroup;
 
     public event Action? PanelShown;
     public event Action? PanelHidden;
@@ -69,10 +79,25 @@ public partial class DockPanelWindow : Window
             RebuildGroups();
         };
 
+        _themeChangeDebounceTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _themeChangeDebounceTimer.Tick += (_, _) =>
+        {
+            _themeChangeDebounceTimer.Stop();
+            if (_config.ColorMode == ColorMode.SystemTaskbar)
+                ApplyConfig(_config);
+        };
+
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+
         SourceInitialized += (_, _) =>
         {
             Win11Interop.HideFromAltTab(this);
             Win11Interop.ApplyGlassBackdrop(this, _config.GlassStyle, _currentBaseColor, _config.Opacity, _isDark);
+            _hwndSource = PresentationSource.FromVisual(this) as HwndSource;
+            _hwndSource?.AddHook(WindowProc);
         };
 
         Closing += (_, e) =>
@@ -106,6 +131,34 @@ public partial class DockPanelWindow : Window
         // Если панель закреплена — она НЕ должна перекрывать полноэкранные игры и другие окна.
         // Пока открыты настройки, держим её видимой для live-превью.
         Topmost = _isSettingsPreviewActive || !_config.IsPinned;
+    }
+
+    private IntPtr WindowProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if ((msg == WM_DWMCOLORIZATIONCOLORCHANGED || msg == WM_SETTINGCHANGE || msg == WM_THEMECHANGED)
+            && _config.ColorMode == ColorMode.SystemTaskbar)
+        {
+            ScheduleThemeRefresh();
+        }
+        return IntPtr.Zero;
+    }
+
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (_config.ColorMode != ColorMode.SystemTaskbar) return;
+        if (e.Category is UserPreferenceCategory.Color
+            or UserPreferenceCategory.Desktop
+            or UserPreferenceCategory.General
+            or UserPreferenceCategory.VisualStyle)
+        {
+            Dispatcher.BeginInvoke(ScheduleThemeRefresh);
+        }
+    }
+
+    private void ScheduleThemeRefresh()
+    {
+        _themeChangeDebounceTimer.Stop();
+        _themeChangeDebounceTimer.Start();
     }
 
     public void ApplyConfig(AppConfig config)
@@ -196,13 +249,16 @@ public partial class DockPanelWindow : Window
         Left = _config.Edge == DockEdge.Left ? workArea.Left : workArea.Right - Width;
     }
 
+    private bool _isHiding;
+
     public void ShowPanel()
     {
         _hideTimer.Stop();
+        _isHiding = false;
         UpdateTopmostState();
         PositionPanel();
 
-        double offset = _config.Edge == DockEdge.Left ? -18 : 18;
+        double offset = _config.Edge == DockEdge.Left ? -34 : 34;
         if (!IsVisible)
         {
             Opacity = 0;
@@ -210,30 +266,33 @@ public partial class DockPanelWindow : Window
             Show();
         }
 
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
-        SlideTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+        var slideEase = new QuinticEase { EasingMode = EasingMode.EaseOut };
+        var fadeEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+        BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = fadeEase });
+        SlideTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(290)) { EasingFunction = slideEase });
         PanelShown?.Invoke();
     }
 
     public void HidePanel()
     {
-        if (!IsVisible || _isSettingsPreviewActive) return;
+        if (!IsVisible || _isSettingsPreviewActive || _isHiding) return;
+        _isHiding = true;
 
-        double offset = _config.Edge == DockEdge.Left ? -18 : 18;
+        double offset = _config.Edge == DockEdge.Left ? -28 : 28;
         var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
-        var fade = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease };
+        var fade = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease };
         fade.Completed += (_, _) =>
         {
-            if (Opacity <= 0.01 && !_isSettingsPreviewActive)
+            if (_isHiding && !_isSettingsPreviewActive)
             {
+                _isHiding = false;
                 Hide();
                 PanelHidden?.Invoke();
             }
         };
 
         BeginAnimation(OpacityProperty, fade);
-        SlideTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(offset, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+        SlideTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(offset, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
     }
 
     private void Window_MouseEnter(object sender, MouseEventArgs e) => _hideTimer.Stop();
@@ -426,6 +485,7 @@ public partial class DockPanelWindow : Window
             };
 
             groupCard.DragOver += GroupCard_DragOver;
+            groupCard.DragLeave += GroupCard_DragLeave;
             groupCard.Drop += GroupCard_Drop;
 
             var stack = new StackPanel();
@@ -676,6 +736,8 @@ public partial class DockPanelWindow : Window
             Height = iconPx,
             Stretch = Stretch.Uniform
         };
+        iconImg.UseLayoutRounding = true;
+        iconImg.SnapsToDevicePixels = true;
         RenderOptions.SetBitmapScalingMode(iconImg, BitmapScalingMode.HighQuality);
 
         switch (_config.Layout)
@@ -752,6 +814,39 @@ public partial class DockPanelWindow : Window
         btn.MouseEnter += (_, _) => btn.Background = _cardHover;
         btn.MouseLeave += (_, _) => btn.Background = _config.Layout == LayoutTheme.Tiles ? _cardHover : Brushes.Transparent;
         btn.Click += (_, _) => LaunchPath(item.TargetPath, item.Arguments);
+
+        if (!isLiveFolderItem)
+        {
+            btn.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                _dragStartPoint = e.GetPosition(this);
+                _draggedItem = item;
+                _draggedFromGroup = group;
+            };
+            btn.PreviewMouseMove += (_, e) =>
+            {
+                if (e.LeftButton != MouseButtonState.Pressed || _draggedItem is null || _draggedFromGroup is null)
+                    return;
+
+                Point pos = e.GetPosition(this);
+                if (Math.Abs(pos.X - _dragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                    Math.Abs(pos.Y - _dragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+                    return;
+
+                var dragData = new DataObject(InternalDragFormat, _draggedItem.Id);
+                _isDialogOpen = true;
+                try
+                {
+                    DragDrop.DoDragDrop(btn, dragData, DragDropEffects.Move);
+                }
+                finally
+                {
+                    _isDialogOpen = false;
+                    _draggedItem = null;
+                    _draggedFromGroup = null;
+                }
+            };
+        }
 
         var ctx = new ContextMenu();
         var openItem = new MenuItem { Header = "Открыть" };
@@ -911,18 +1006,49 @@ public partial class DockPanelWindow : Window
 
     private void LaunchPath(string path, string arguments = "")
     {
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        bool isDir = Directory.Exists(path);
+        if (!isDir && !File.Exists(path))
+        {
+            MessageBox.Show($"Файл или ярлык не найден:\n{path}", "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        string workDir = isDir ? path : (Path.GetDirectoryName(path) ?? string.Empty);
+
         try
         {
             Process.Start(new ProcessStartInfo
             {
                 FileName = path,
                 Arguments = arguments ?? string.Empty,
+                WorkingDirectory = workDir,
                 UseShellExecute = true
             });
         }
-        catch (Exception ex)
+        catch (Exception firstEx)
         {
-            MessageBox.Show($"Не удалось открыть:\n{ex.Message}", "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Warning);
+            // Для ярлыков (.lnk / .url) с рабочего стола запускаем через explorer.exe — как при двойном клике
+            string ext = Path.GetExtension(path);
+            if (string.Equals(ext, ".lnk", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(ext, ".url", StringComparison.OrdinalIgnoreCase) ||
+                isDir)
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "explorer.exe",
+                        Arguments = $"\"{path}\"",
+                        UseShellExecute = true
+                    });
+                    return;
+                }
+                catch { }
+            }
+
+            MessageBox.Show($"Не удалось открыть:\n{firstEx.Message}", "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -986,16 +1112,68 @@ public partial class DockPanelWindow : Window
     private void GroupCard_DragOver(object sender, DragEventArgs e)
     {
         if (sender is Border border && border.Tag is ShortcutGroup g && string.IsNullOrWhiteSpace(g.LinkedFolderPath))
-            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None;
+        {
+            if (e.Data.GetDataPresent(InternalDragFormat) && _draggedItem is not null && _draggedFromGroup != g)
+            {
+                e.Effects = DragDropEffects.Move;
+                border.BorderBrush = _accentBrush;
+                border.BorderThickness = new Thickness(1.5);
+            }
+            else if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                e.Effects = DragDropEffects.Link;
+                border.BorderBrush = _accentBrush;
+                border.BorderThickness = new Thickness(1.5);
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
+            }
+        }
         else
+        {
             e.Effects = DragDropEffects.None;
+        }
         e.Handled = true;
+    }
+
+    private void GroupCard_DragLeave(object sender, DragEventArgs e)
+    {
+        if (sender is Border border)
+        {
+            border.BorderBrush = null;
+            border.BorderThickness = new Thickness(0);
+        }
     }
 
     private void GroupCard_Drop(object sender, DragEventArgs e)
     {
         if (sender is not Border border || border.Tag is not ShortcutGroup group) return;
+        border.BorderBrush = null;
+        border.BorderThickness = new Thickness(0);
+
         if (!string.IsNullOrWhiteSpace(group.LinkedFolderPath)) return;
+
+        // Перенос ярлыка между группами внутри панели
+        if (e.Data.GetDataPresent(InternalDragFormat) && _draggedItem is not null && _draggedFromGroup is not null)
+        {
+            if (_draggedFromGroup != group)
+            {
+                _draggedFromGroup.Items.Remove(_draggedItem);
+                if (!group.Items.Exists(x => string.Equals(x.TargetPath, _draggedItem.TargetPath, StringComparison.OrdinalIgnoreCase)))
+                    group.Items.Add(_draggedItem);
+
+                group.IsExpanded = true;
+                ConfigService.Save(_config);
+                RebuildGroups();
+            }
+            _draggedItem = null;
+            _draggedFromGroup = null;
+            e.Handled = true;
+            return;
+        }
+
+        // Внешний Drag & Drop файлов и папок с рабочего стола / проводника
         if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
 
@@ -1034,6 +1212,13 @@ public partial class DockPanelWindow : Window
     {
         _hideTimer.Stop();
         _watcherDebounceTimer.Stop();
+        _themeChangeDebounceTimer.Stop();
+        SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        if (_hwndSource is not null)
+        {
+            _hwndSource.RemoveHook(WindowProc);
+            _hwndSource = null;
+        }
         DisposeWatchers();
         _allowClose = true;
         Close();

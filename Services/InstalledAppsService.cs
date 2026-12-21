@@ -11,18 +11,46 @@ public sealed class InstalledAppInfo
 {
     public string Name { get; init; } = string.Empty;
     public string TargetPath { get; init; } = string.Empty;
-    public string Source { get; init; } = string.Empty;
+    public string Category { get; init; } = "Программы";
 }
 
 public static class InstalledAppsService
 {
+    private static readonly string[] IgnoredFolderKeywords =
+    {
+        "administrative tools", "администрирование",
+        "accessibility", "специальные возможности",
+        "maintenance", "обслуживание",
+        "system tools", "служебные",
+        "windows accessories", "стандартные",
+        "startup", "автозагрузка",
+        "visual studio", "windows kits", "sdk"
+    };
+
+    private static readonly string[] NoiseNameKeywords =
+    {
+        "uninstall", "удалить", "деинсталл", "readme", "справка", "help", "documentation", "документация",
+        "manual", "руководство", "release notes", "license", "лицензия", "changelog",
+        "visual c++", "redistributable", "runtime", "webview2", "directx", "physx", "vulkan",
+        "updater", "auto-update", "update service", "crash reporter", "bug report",
+        "odbc", "iscsi", "component services", "event viewer", "task scheduler", "registry editor",
+        "resource monitor", "performance monitor", "disk cleanup", "defragment", "recovery drive",
+        "steps recorder", "character map", "narrator", "magnifier", "on-screen keyboard",
+        "экранная клавиатура", "экранная лупа", "экранный диктор", "таблица символов",
+        "очистка диска", "дефрагментация", "восстановление", "планировщик заданий",
+        "монитор ресурсов", "системный монитор", "просмотр событий", "редактор реестра",
+        "служба", "установщик", "инсталлятор", "драйвер", "driver", "sdk", "debug", "diagnostic",
+        "python 3.", "module docs", "command prompt", "командная строка", "powershell ise",
+        "windows fax", "xps viewer", "math input", "speech recognition", "wordpad"
+    };
+
     public static Task<List<InstalledAppInfo>> ScanAsync(CancellationToken ct = default)
     {
         return Task.Run(() =>
         {
             var results = new Dictionary<string, InstalledAppInfo>(StringComparer.OrdinalIgnoreCase);
 
-            // 1. Ярлыки меню «Пуск» (самый точный источник запускаемых приложений)
+            // 1. Ярлыки меню «Пуск» (приоритетный источник пользовательских программ)
             string[] startDirs =
             {
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
@@ -40,8 +68,11 @@ public static class InstalledAppsService
                     {
                         if (ct.IsCancellationRequested) break;
 
-                        string name = Path.GetFileNameWithoutExtension(lnk);
-                        if (IsNoiseShortcut(name)) continue;
+                        string relDir = Path.GetDirectoryName(lnk) ?? string.Empty;
+                        if (IsIgnoredFolder(relDir)) continue;
+
+                        string name = Path.GetFileNameWithoutExtension(lnk).Trim();
+                        if (string.IsNullOrWhiteSpace(name) || IsNoiseShortcut(name)) continue;
 
                         if (!results.ContainsKey(name))
                         {
@@ -49,7 +80,7 @@ public static class InstalledAppsService
                             {
                                 Name = name,
                                 TargetPath = lnk,
-                                Source = "Меню Пуск"
+                                Category = DetectCategory(name, relDir)
                             };
                         }
                     }
@@ -57,13 +88,14 @@ public static class InstalledAppsService
                 catch { }
             }
 
-            // 2. Реестр установленных программ (дополняем тем, чего нет в меню Пуск)
+            // 2. Реестр установленных программ (дополняем только чистые пользовательские приложения)
             ScanUninstallKey(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", results, ct);
             ScanUninstallKey(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall", results, ct);
             ScanUninstallKey(Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", results, ct);
 
             return results.Values
-                .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
+                .OrderBy(a => a.Category, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
         }, ct);
     }
@@ -83,8 +115,15 @@ public static class InstalledAppsService
                     using var appKey = key.OpenSubKey(subName);
                     if (appKey is null) continue;
 
+                    // Пропускаем системные компоненты
+                    if (appKey.GetValue("SystemComponent") is int sc && sc == 1) continue;
+                    if (!string.IsNullOrWhiteSpace(appKey.GetValue("ParentKeyName") as string)) continue;
+
                     string? displayName = appKey.GetValue("DisplayName") as string;
-                    if (string.IsNullOrWhiteSpace(displayName) || IsNoiseShortcut(displayName)) continue;
+                    if (string.IsNullOrWhiteSpace(displayName)) continue;
+
+                    displayName = displayName.Trim();
+                    if (IsNoiseShortcut(displayName)) continue;
                     if (results.ContainsKey(displayName)) continue;
 
                     string? exePath = TryExtractExecutable(appKey);
@@ -92,9 +131,9 @@ public static class InstalledAppsService
 
                     results[displayName] = new InstalledAppInfo
                     {
-                        Name = displayName.Trim(),
+                        Name = displayName,
                         TargetPath = exePath,
-                        Source = "Установлено"
+                        Category = DetectCategory(displayName, exePath)
                     };
                 }
                 catch { }
@@ -116,14 +155,49 @@ public static class InstalledAppsService
         return null;
     }
 
+    private static bool IsIgnoredFolder(string folderPath)
+    {
+        string lower = folderPath.ToLowerInvariant();
+        return IgnoredFolderKeywords.Any(k => lower.Contains(k));
+    }
+
     private static bool IsNoiseShortcut(string name)
     {
         string lower = name.ToLowerInvariant();
-        return lower.Contains("uninstall") ||
-               lower.Contains("удалить") ||
-               lower.Contains("деинсталл") ||
-               lower.Contains("readme") ||
-               lower.Contains("справка") ||
-               lower.Contains("documentation");
+        return NoiseNameKeywords.Any(k => lower.Contains(k));
+    }
+
+    private static string DetectCategory(string name, string hint)
+    {
+        string s = (name + " " + hint).ToLowerInvariant();
+
+        if (s.Contains("steam") || s.Contains("epic") || s.Contains("gog") || s.Contains("ubisoft") ||
+            s.Contains("battle.net") || s.Contains("ea ") || s.Contains("game") || s.Contains("игр") ||
+            s.Contains("riot") || s.Contains("minecraft") || s.Contains("xbox"))
+            return "Игры";
+
+        if (s.Contains("chrome") || s.Contains("firefox") || s.Contains("edge") || s.Contains("opera") ||
+            s.Contains("brave") || s.Contains("yandex") || s.Contains("vivaldi") || s.Contains("browser") ||
+            s.Contains("telegram") || s.Contains("discord") || s.Contains("whatsapp") || s.Contains("slack") ||
+            s.Contains("zoom") || s.Contains("skype") || s.Contains("teams"))
+            return "Сеть и общение";
+
+        if (s.Contains("vlc") || s.Contains("spotify") || s.Contains("music") || s.Contains("obs") ||
+            s.Contains("player") || s.Contains("video") || s.Contains("audio") || s.Contains("photoshop") ||
+            s.Contains("blender") || s.Contains("gimp") || s.Contains("figma") || s.Contains("premiere") ||
+            s.Contains("capcut") || s.Contains("audacity"))
+            return "Медиа и дизайн";
+
+        if (s.Contains("code") || s.Contains("git") || s.Contains("docker") || s.Contains("rider") ||
+            s.Contains("pycharm") || s.Contains("intellij") || s.Contains("postman") || s.Contains("notepad++") ||
+            s.Contains("sublime") || s.Contains("terminal") || s.Contains("putty") || s.Contains("winscp"))
+            return "Разработка";
+
+        if (s.Contains("word") || s.Contains("excel") || s.Contains("powerpoint") || s.Contains("outlook") ||
+            s.Contains("onenote") || s.Contains("libreoffice") || s.Contains("notion") || s.Contains("obsidian") ||
+            s.Contains("adobe acrobat") || s.Contains("foxit") || s.Contains("pdf"))
+            return "Офис";
+
+        return "Программы";
     }
 }

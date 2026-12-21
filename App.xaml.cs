@@ -78,18 +78,11 @@ public partial class App : Application
             return;
         }
 
-        var snapshot = _config.Clone();
-
         try
         {
             var win = new SettingsWindow(
-                currentConfig: _config.Clone(),
-                onLivePreview: preview =>
-                {
-                    _triggerWindow?.UpdateConfig(preview);
-                    _dockWindow?.ApplyConfig(preview);
-                },
-                onSave: updated =>
+                currentConfig: _config,
+                onApplyAndSave: updated =>
                 {
                     _config = updated;
                     ConfigService.Save(_config);
@@ -97,11 +90,6 @@ public partial class App : Application
                     _hotkeyService?.SetEnabled(_config.EnableGlobalHotkey);
                     _triggerWindow?.UpdateConfig(_config);
                     _dockWindow?.ApplyConfig(_config);
-                },
-                onCancel: () =>
-                {
-                    _triggerWindow?.UpdateConfig(snapshot);
-                    _dockWindow?.ApplyConfig(snapshot);
                 },
                 onExitApp: ExitApplication);
 

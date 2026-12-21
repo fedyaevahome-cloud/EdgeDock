@@ -71,7 +71,7 @@ public sealed class AppConfig
 
     public double Opacity { get; set; } = 0.55;
     public int PanelWidth { get; set; } = 330;
-    public int IconSize { get; set; } = 28;
+    public int IconSize { get; set; } = 32;
     public bool StartWithWindows { get; set; }
     public bool ShowEdgeIndicator { get; set; } = true;
     public bool EnableGlobalHotkey { get; set; } = true;
@@ -97,7 +97,7 @@ public sealed class AppConfig
         GlassStyle = GlassStyle.FrostedBlur,
         Opacity = 0.55,
         PanelWidth = 330,
-        IconSize = 28,
+        IconSize = 32,
         StartWithWindows = false,
         ShowEdgeIndicator = true,
         EnableGlobalHotkey = true,
