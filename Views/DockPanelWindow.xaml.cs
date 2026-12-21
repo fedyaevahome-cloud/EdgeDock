@@ -35,6 +35,7 @@ public partial class DockPanelWindow : Window
     private bool _allowClose;
     private bool _isDialogOpen;
     private bool _isSettingsPreviewActive;
+    private bool _isDraggingOver;
     private bool _isDark = true;
     private Color _currentBaseColor = Color.FromRgb(0x20, 0x20, 0x20);
     private Color _accentColor = Color.FromRgb(0x60, 0xCD, 0xFF);
@@ -66,7 +67,7 @@ public partial class DockPanelWindow : Window
         _hideTimer.Tick += (_, _) =>
         {
             _hideTimer.Stop();
-            if (!_isDialogOpen && !_isSettingsPreviewActive && !_config.IsPinned && !IsMouseOver)
+            if (!_isDialogOpen && !_isSettingsPreviewActive && !_isDraggingOver && !_config.IsPinned && !IsMouseOver)
                 HidePanel();
         };
 
@@ -87,7 +88,6 @@ public partial class DockPanelWindow : Window
         _themeChangeDebounceTimer.Tick += (_, _) =>
         {
             _themeChangeDebounceTimer.Stop();
-        _fullscreenMonitorTimer.Stop();
             if (_config.ColorMode == ColorMode.SystemTaskbar)
                 ApplyConfig(_config);
         };
@@ -187,7 +187,6 @@ public partial class DockPanelWindow : Window
     private void ScheduleThemeRefresh()
     {
         _themeChangeDebounceTimer.Stop();
-        _fullscreenMonitorTimer.Stop();
         _themeChangeDebounceTimer.Start();
     }
 
@@ -214,12 +213,19 @@ public partial class DockPanelWindow : Window
             _isDark = Win11Interop.IsColorDark(baseColor);
         }
 
-        byte alpha = _config.GlassStyle == GlassStyle.FrostedBlur
-            ? (byte)Math.Round(Math.Clamp(_config.Opacity, 0.08, 0.90) * 165)
-            : (byte)Math.Round(Math.Clamp(_config.Opacity, 0.15, 1.0) * 255);
-        RootBorder.Background = _config.GlassStyle == GlassStyle.Mica
-            ? new SolidColorBrush(Color.FromArgb((byte)Math.Min(alpha, (byte)110), baseColor.R, baseColor.G, baseColor.B))
-            : new SolidColorBrush(Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B));
+        double clampedOpacity = Math.Clamp(_config.Opacity, 0.20, 1.0);
+        byte alpha = _config.GlassStyle switch
+        {
+            // FrostedBlur: DWM BlurBehind под окном, тонировка плавно меняется от 20% до 85%
+            GlassStyle.FrostedBlur => (byte)Math.Round(clampedOpacity * 215),
+            // Acrylic: нативный Win11 Acrylic просвечивает сильнее, мягкая тонировка от 10% до 68%
+            GlassStyle.Acrylic => (byte)Math.Round(clampedOpacity * 175),
+            // Mica: лёгкий оттенок поверх обоев (максимум ~38%), чтобы текстура Mica была заметна
+            GlassStyle.Mica => (byte)Math.Round(clampedOpacity * 98),
+            // SimpleAlpha: плоская полупрозрачность без размытия, от 20% до 100%
+            _ => (byte)Math.Round(clampedOpacity * 255)
+        };
+        RootBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B));
 
         if (_isDark)
         {
@@ -248,6 +254,12 @@ public partial class DockPanelWindow : Window
 
         TitleText.Foreground = _primaryText;
         ThisPcText.Foreground = _primaryText;
+        ThisPcBorder.Background = _isDark
+            ? new SolidColorBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF))
+            : new SolidColorBrush(Color.FromArgb(0x14, 0x00, 0x00, 0x00));
+        ThisPcBorder.BorderBrush = _isDark
+            ? new SolidColorBrush(Color.FromArgb(0x2C, 0xFF, 0xFF, 0xFF))
+            : new SolidColorBrush(Color.FromArgb(0x22, 0x00, 0x00, 0x00));
         AddGroupBtn.Foreground = _primaryText;
         SettingsBtn.Foreground = _primaryText;
         HideBtn.Foreground = _primaryText;
@@ -285,8 +297,16 @@ public partial class DockPanelWindow : Window
     public void ShowPanel()
     {
         _hideTimer.Stop();
-        _isHiding = false;
         UpdateTopmostState();
+
+        // Если панель уже полностью показана и не прячется — не перезапускаем анимацию (убирает мерцание/дёрганье при перетаскивании)
+        if (IsVisible && !_isHiding && Opacity >= 0.99 && Math.Abs(SlideTransform.X) < 0.5)
+        {
+            PanelShown?.Invoke();
+            return;
+        }
+
+        _isHiding = false;
         PositionPanel();
 
         double offset = _config.Edge == DockEdge.Left ? -34 : 34;
@@ -330,7 +350,7 @@ public partial class DockPanelWindow : Window
 
     private void Window_MouseLeave(object sender, MouseEventArgs e)
     {
-        if (!_isDialogOpen && !_isSettingsPreviewActive && !_config.IsPinned)
+        if (!_isDialogOpen && !_isSettingsPreviewActive && !_isDraggingOver && !_config.IsPinned)
             _hideTimer.Start();
     }
 
@@ -364,7 +384,7 @@ public partial class DockPanelWindow : Window
     private void PanelIconButton_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu();
-        AddLayoutOption(menu, "Сетка (3 колонки)", LayoutTheme.Grid);
+        AddLayoutOption(menu, "Сетка", LayoutTheme.Grid);
         AddLayoutOption(menu, "Список", LayoutTheme.List);
         AddLayoutOption(menu, "Компактный (только иконки)", LayoutTheme.Compact);
         AddLayoutOption(menu, "Плитки Windows 11", LayoutTheme.Tiles);
@@ -508,8 +528,10 @@ public partial class DockPanelWindow : Window
             var groupCard = new Border
             {
                 Background = _groupBg,
+                BorderBrush = Brushes.Transparent,
+                BorderThickness = new Thickness(1.5),
                 CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(8),
+                Padding = new Thickness(6.5),
                 Margin = new Thickness(0, 0, 0, 8),
                 AllowDrop = string.IsNullOrWhiteSpace(group.LinkedFolderPath),
                 Tag = group
@@ -1212,14 +1234,34 @@ public partial class DockPanelWindow : Window
             HidePanel();
     }
 
+    private void Window_DragEnter(object sender, DragEventArgs e)
+    {
+        _isDraggingOver = true;
+        _hideTimer.Stop();
+    }
+
+    private void Window_DragLeave(object sender, DragEventArgs e)
+    {
+        Point pos = e.GetPosition(this);
+        if (pos.X <= 0 || pos.Y <= 0 || pos.X >= ActualWidth || pos.Y >= ActualHeight)
+        {
+            _isDraggingOver = false;
+            if (!_isDialogOpen && !_isSettingsPreviewActive && !_config.IsPinned)
+                _hideTimer.Start();
+        }
+    }
+
     private void Window_DragOver(object sender, DragEventArgs e)
     {
+        _isDraggingOver = true;
+        _hideTimer.Stop();
         e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void Window_Drop(object sender, DragEventArgs e)
     {
+        _isDraggingOver = false;
         if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
 
@@ -1236,19 +1278,22 @@ public partial class DockPanelWindow : Window
 
     private void GroupCard_DragOver(object sender, DragEventArgs e)
     {
+        _isDraggingOver = true;
+        _hideTimer.Stop();
+
         if (sender is Border border && border.Tag is ShortcutGroup g && string.IsNullOrWhiteSpace(g.LinkedFolderPath))
         {
             if (e.Data.GetDataPresent(InternalDragFormat) && _draggedItem is not null && _draggedFromGroup != g)
             {
                 e.Effects = DragDropEffects.Move;
-                border.BorderBrush = _accentBrush;
-                border.BorderThickness = new Thickness(1.5);
+                if (!ReferenceEquals(border.BorderBrush, _accentBrush))
+                    border.BorderBrush = _accentBrush;
             }
             else if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
                 e.Effects = DragDropEffects.Link;
-                border.BorderBrush = _accentBrush;
-                border.BorderThickness = new Thickness(1.5);
+                if (!ReferenceEquals(border.BorderBrush, _accentBrush))
+                    border.BorderBrush = _accentBrush;
             }
             else
             {
@@ -1266,16 +1311,18 @@ public partial class DockPanelWindow : Window
     {
         if (sender is Border border)
         {
-            border.BorderBrush = null;
-            border.BorderThickness = new Thickness(0);
+            // Не сбрасываем рамку при переходе курсора на дочерние кнопки/иконки внутри той же группы
+            Point pos = e.GetPosition(border);
+            if (pos.X <= 0 || pos.Y <= 0 || pos.X >= border.ActualWidth || pos.Y >= border.ActualHeight)
+                border.BorderBrush = Brushes.Transparent;
         }
     }
 
     private void GroupCard_Drop(object sender, DragEventArgs e)
     {
+        _isDraggingOver = false;
         if (sender is not Border border || border.Tag is not ShortcutGroup group) return;
-        border.BorderBrush = null;
-        border.BorderThickness = new Thickness(0);
+        border.BorderBrush = Brushes.Transparent;
 
         if (!string.IsNullOrWhiteSpace(group.LinkedFolderPath)) return;
 
@@ -1358,7 +1405,9 @@ public partial class DockPanelWindow : Window
 
     private void ThisPc_MouseLeave(object sender, MouseEventArgs e)
     {
-        ThisPcBorder.Background = new SolidColorBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
+        ThisPcBorder.Background = _isDark
+            ? new SolidColorBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF))
+            : new SolidColorBrush(Color.FromArgb(0x14, 0x00, 0x00, 0x00));
     }
 
     private void ThisPc_LeftClick(object sender, MouseButtonEventArgs e)
@@ -1385,6 +1434,8 @@ public partial class DockPanelWindow : Window
 
     private void Trash_DragOver(object sender, DragEventArgs e)
     {
+        _isDraggingOver = true;
+        _hideTimer.Stop();
         if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(InternalDragFormat))
         {
             e.Effects = e.Data.GetDataPresent(InternalDragFormat) ? DragDropEffects.Move : DragDropEffects.Link;
@@ -1406,6 +1457,7 @@ public partial class DockPanelWindow : Window
 
     private void Trash_Drop(object sender, DragEventArgs e)
     {
+        _isDraggingOver = false;
         Trash_DragLeave(sender, e);
 
         // Удаление ярлыка прямо с панели EdgeDock

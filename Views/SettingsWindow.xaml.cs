@@ -91,7 +91,9 @@ public partial class SettingsWindow : Window
             WidthSlider.Value = Math.Clamp(_workingConfig.PanelWidth, 260, 480);
             HideDelaySlider.Value = Math.Clamp(_workingConfig.AutoHideDelayMs, 100, 3000);
 
-            AutoStartCheck.IsChecked = AutoStartService.IsEnabled() || _workingConfig.StartWithWindows;
+            bool realAutoStart = AutoStartService.IsEnabled();
+            _workingConfig.StartWithWindows = realAutoStart;
+            AutoStartCheck.IsChecked = realAutoStart;
             EdgeIndicatorCheck.IsChecked = _workingConfig.ShowEdgeIndicator;
             SearchBarCheck.IsChecked = _workingConfig.ShowSearchBar;
             HotkeyCheck.IsChecked = _workingConfig.EnableGlobalHotkey;
@@ -139,13 +141,11 @@ public partial class SettingsWindow : Window
             ? ColorMode.Custom
             : ColorMode.SystemTaskbar;
 
-        _workingConfig.CustomColorHex = string.IsNullOrWhiteSpace(HexColorBox.Text)
-            ? "#202020"
-            : HexColorBox.Text.Trim();
+        if (Win11Interop.TryParseHexColor(HexColorBox.Text, out _))
+            _workingConfig.CustomColorHex = HexColorBox.Text.Trim();
 
-        _workingConfig.AccentColorHex = string.IsNullOrWhiteSpace(AccentHexBox.Text)
-            ? "#60CDFF"
-            : AccentHexBox.Text.Trim();
+        if (Win11Interop.TryParseHexColor(AccentHexBox.Text, out _))
+            _workingConfig.AccentColorHex = AccentHexBox.Text.Trim();
 
         _workingConfig.Opacity = Math.Round(1.0 - (OpacitySlider.Value / 100.0), 2);
         _workingConfig.PanelWidth = (int)Math.Round(WidthSlider.Value);

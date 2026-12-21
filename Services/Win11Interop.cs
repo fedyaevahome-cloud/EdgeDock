@@ -13,11 +13,20 @@ public static class Win11Interop
     public const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
 
     public const int DWMWCP_ROUND = 2;
+    public const int DWMSBT_AUTO = 0;
+    public const int DWMSBT_NONE = 1;
+    public const int DWMSBT_MAINWINDOW = 2;      // Mica
     public const int DWMSBT_TRANSIENTWINDOW = 3; // Acrylic
 
     public const int GWL_EXSTYLE = -20;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_NOACTIVATE = 0x08000000;
+
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_FRAMECHANGED = 0x0020;
 
     private enum QUERY_USER_NOTIFICATION_STATE
     {
@@ -30,14 +39,29 @@ public static class Win11Interop
         QUNS_APP = 7
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MARGINS
+    {
+        public int cxLeftWidth;
+        public int cxRightWidth;
+        public int cyTopHeight;
+        public int cyBottomHeight;
+    }
+
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
     [DllImport("shell32.dll")]
     private static extern int SHQueryUserNotificationState(out QUERY_USER_NOTIFICATION_STATE pquns);
@@ -149,6 +173,27 @@ public static class Win11Interop
         }
     }
 
+    public static bool TryParseHexColor(string? hex, out Color color)
+    {
+        color = default;
+        if (string.IsNullOrWhiteSpace(hex)) return false;
+        string trimmed = hex.Trim();
+        if (!trimmed.StartsWith('#')) return false;
+        if (trimmed.Length is not (4 or 7 or 9)) return false;
+
+        try
+        {
+            var obj = ColorConverter.ConvertFromString(trimmed);
+            if (obj is Color c)
+            {
+                color = c;
+                return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
     public static bool IsColorDark(Color c) =>
         (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) < 145;
 
@@ -181,6 +226,27 @@ public static class Win11Interop
     [DllImport("user32.dll")]
     private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
 
+    private static void SetAccentPolicy(IntPtr hwnd, AccentPolicy accent)
+    {
+        int size = Marshal.SizeOf(accent);
+        IntPtr ptr = Marshal.AllocHGlobal(size);
+        try
+        {
+            Marshal.StructureToPtr(accent, ptr, false);
+            var data = new WindowCompositionAttributeData
+            {
+                Attribute = 19, // WCA_ACCENT_POLICY
+                Data = ptr,
+                SizeOfData = size
+            };
+            SetWindowCompositionAttribute(hwnd, ref data);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(ptr);
+        }
+    }
+
     public static void ApplyGlassBackdrop(Window window, EdgeDock.Models.GlassStyle style, Color tintColor, double opacity, bool isDark)
     {
         var hwnd = new WindowInteropHelper(window).Handle;
@@ -188,53 +254,82 @@ public static class Win11Interop
 
         try
         {
+            // Гарантируем полностью прозрачный композитный буфер WPF,
+            // чтобы DWM Mica / Acrylic / Blur корректно просвечивали.
+            if (PresentationSource.FromVisual(window) is HwndSource source && source.CompositionTarget is not null)
+                source.CompositionTarget.BackgroundColor = Colors.Transparent;
+
+            var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
+            DwmExtendFrameIntoClientArea(hwnd, ref margins);
+
             int darkVal = isDark ? 1 : 0;
             DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkVal, sizeof(int));
 
             int cornerVal = DWMWCP_ROUND;
             DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerVal, sizeof(int));
 
-            int backdropVal = style switch
+            // Важно: НЕ смешивать DWMWA_SYSTEMBACKDROP_TYPE и SetWindowCompositionAttribute —
+            // на Windows 11 они конфликтуют, из-за чего переключение режимов перестаёт работать.
+            switch (style)
             {
-                EdgeDock.Models.GlassStyle.Mica => 2,      // DWMSBT_MAINWINDOW
-                EdgeDock.Models.GlassStyle.Acrylic => 3,   // DWMSBT_TRANSIENTWINDOW
-                _ => 1                                      // DWMSBT_NONE
-            };
-            DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdropVal, sizeof(int));
-
-            var accent = new AccentPolicy();
-            if (style == EdgeDock.Models.GlassStyle.FrostedBlur)
-            {
-                byte alpha = (byte)Math.Round(Math.Clamp(opacity, 0.08, 0.95) * 255);
-                accent.AccentState = AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND;
-                accent.GradientColor = ((uint)alpha << 24) | ((uint)tintColor.B << 16) | ((uint)tintColor.G << 8) | tintColor.R;
-            }
-            else if (style == EdgeDock.Models.GlassStyle.Acrylic)
-            {
-                accent.AccentState = AccentState.ACCENT_ENABLE_BLURBEHIND;
-            }
-            else
-            {
-                accent.AccentState = AccentState.ACCENT_DISABLED;
-            }
-
-            int size = Marshal.SizeOf(accent);
-            IntPtr ptr = Marshal.AllocHGlobal(size);
-            try
-            {
-                Marshal.StructureToPtr(accent, ptr, false);
-                var data = new WindowCompositionAttributeData
+                case EdgeDock.Models.GlassStyle.FrostedBlur:
                 {
-                    Attribute = 19, // WCA_ACCENT_POLICY
-                    Data = ptr,
-                    SizeOfData = size
-                };
-                SetWindowCompositionAttribute(hwnd, ref data);
+                    // Классическое глубокое размытие DWM BlurBehind (работает даже когда окно не в фокусе).
+                    int noneBackdrop = DWMSBT_NONE;
+                    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref noneBackdrop, sizeof(int));
+
+                    SetAccentPolicy(hwnd, new AccentPolicy
+                    {
+                        AccentState = AccentState.ACCENT_ENABLE_BLURBEHIND,
+                        AccentFlags = 2,
+                        GradientColor = 0
+                    });
+                    break;
+                }
+
+                case EdgeDock.Models.GlassStyle.Acrylic:
+                {
+                    // Нативный Windows 11 Acrylic (DWMSBT_TRANSIENTWINDOW) с отключённым AccentPolicy.
+                    SetAccentPolicy(hwnd, new AccentPolicy
+                    {
+                        AccentState = AccentState.ACCENT_DISABLED
+                    });
+
+                    int acrylicBackdrop = DWMSBT_TRANSIENTWINDOW;
+                    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref acrylicBackdrop, sizeof(int));
+                    break;
+                }
+
+                case EdgeDock.Models.GlassStyle.Mica:
+                {
+                    // Нативный Windows 11 Mica (DWMSBT_MAINWINDOW) — мягко берёт оттенок обоев.
+                    SetAccentPolicy(hwnd, new AccentPolicy
+                    {
+                        AccentState = AccentState.ACCENT_DISABLED
+                    });
+
+                    int micaBackdrop = DWMSBT_MAINWINDOW;
+                    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref micaBackdrop, sizeof(int));
+                    break;
+                }
+
+                case EdgeDock.Models.GlassStyle.SimpleAlpha:
+                default:
+                {
+                    // Чистая полупрозрачность без размытия и без системного материала.
+                    SetAccentPolicy(hwnd, new AccentPolicy
+                    {
+                        AccentState = AccentState.ACCENT_DISABLED
+                    });
+
+                    int noneBackdrop = DWMSBT_NONE;
+                    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref noneBackdrop, sizeof(int));
+                    break;
+                }
             }
-            finally
-            {
-                Marshal.FreeHGlobal(ptr);
-            }
+
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
         catch { }
     }
