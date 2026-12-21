@@ -63,11 +63,25 @@ public partial class EdgeTriggerWindow : Window
 
     private void Window_MouseEnter(object sender, MouseEventArgs e)
     {
-        // Не всплываем поверх полноэкранных игр и презентаций
         if (Win11Interop.IsFullscreenAppActive())
             return;
 
         _onTrigger();
+    }
+
+    private void Window_DragEnter(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.Effects = DragDropEffects.Copy;
+            if (!Win11Interop.IsFullscreenAppActive())
+                _onTrigger();
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+        }
+        e.Handled = true;
     }
 
     public void ShutdownCleanly()

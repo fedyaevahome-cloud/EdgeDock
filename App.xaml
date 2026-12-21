@@ -5,11 +5,13 @@
     <Application.Resources>
         <SolidColorBrush x:Key="AccentBrush" Color="#60CDFF"/>
         <FontFamily x:Key="Win11Font">Segoe UI Variable Text, Segoe UI Variable, Segoe UI</FontFamily>
+
         <Style TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{StaticResource Win11Font}"/>
             <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
             <Setter Property="TextOptions.TextRenderingMode" Value="ClearType"/>
         </Style>
+
         <Style TargetType="Control">
             <Setter Property="FontFamily" Value="{StaticResource Win11Font}"/>
         </Style>
@@ -38,6 +40,171 @@
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="bg" Property="Opacity" Value="0.72"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Всплывающие подсказки (ToolTip) в стиле Windows 11 -->
+        <Style TargetType="ToolTip">
+            <Setter Property="Foreground" Value="#F2F2F6"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontFamily" Value="{StaticResource Win11Font}"/>
+            <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+            <Setter Property="TextOptions.TextRenderingMode" Value="ClearType"/>
+            <Setter Property="HasDropShadow" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToolTip">
+                        <Border Background="#F02C2C32"
+                                BorderBrush="#38FFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="9,5">
+                            <ContentPresenter/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Разделитель в контекстном меню WinUI 3 -->
+        <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+            <Setter Property="Height" Value="1"/>
+            <Setter Property="Margin" Value="8,4"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Separator">
+                        <Border Height="1" Background="#24FFFFFF"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Контекстное меню (ContextMenu) в стиле Windows 11 / WinUI 3 -->
+        <Style TargetType="ContextMenu">
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="HasDropShadow" Value="True"/>
+            <Setter Property="FontFamily" Value="{StaticResource Win11Font}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Foreground" Value="#F5F5F7"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Background="#F22A2A2E"
+                                BorderBrush="#36FFFFFF"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="4"
+                                Margin="6">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.42" Color="#000000"/>
+                            </Border.Effect>
+                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Пункты меню (MenuItem) в стиле Windows 11 / WinUI 3 -->
+        <Style TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#F5F5F7"/>
+            <Setter Property="FontFamily" Value="{StaticResource Win11Font}"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Grid>
+                            <Border x:Name="ItemBg"
+                                    Background="Transparent"
+                                    CornerRadius="6"
+                                    Margin="2,1"
+                                    Padding="{TemplateBinding Padding}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <ContentPresenter x:Name="IconHost"
+                                                      Grid.Column="0"
+                                                      ContentSource="Icon"
+                                                      Margin="0,0,8,0"
+                                                      VerticalAlignment="Center"
+                                                      HorizontalAlignment="Center"/>
+
+                                    <Path x:Name="CheckGlyph"
+                                          Grid.Column="0"
+                                          Data="M2,6 L5,9 L11,2"
+                                          Stroke="#60CDFF"
+                                          StrokeThickness="1.8"
+                                          Width="11" Height="11"
+                                          Stretch="Uniform"
+                                          Margin="0,0,8,0"
+                                          VerticalAlignment="Center"
+                                          HorizontalAlignment="Center"
+                                          Visibility="Collapsed"/>
+
+                                    <ContentPresenter Grid.Column="1"
+                                                      ContentSource="Header"
+                                                      RecognizesAccessKey="True"
+                                                      VerticalAlignment="Center"/>
+
+                                    <Path x:Name="SubmenuArrow"
+                                          Grid.Column="2"
+                                          Data="M0,0 L4,4 L0,8"
+                                          Stroke="#A0A0AA"
+                                          StrokeThickness="1.5"
+                                          Width="6" Height="9"
+                                          Stretch="Uniform"
+                                          Margin="14,0,2,0"
+                                          VerticalAlignment="Center"
+                                          Visibility="Collapsed"/>
+                                </Grid>
+                            </Border>
+
+                            <Popup x:Name="PART_Popup"
+                                   Placement="Right"
+                                   IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
+                                   AllowsTransparency="True"
+                                   Focusable="False"
+                                   PopupAnimation="Fade">
+                                <Border Background="#F22A2A2E"
+                                        BorderBrush="#36FFFFFF"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="4"
+                                        Margin="4">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.42" Color="#000000"/>
+                                    </Border.Effect>
+                                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                </Border>
+                            </Popup>
+                        </Grid>
+
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Icon" Value="{x:Null}">
+                                <Setter TargetName="IconHost" Property="Visibility" Value="Collapsed"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="CheckGlyph" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="IconHost" Property="Visibility" Value="Collapsed"/>
+                            </Trigger>
+                            <Trigger Property="HasItems" Value="True">
+                                <Setter TargetName="SubmenuArrow" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="ItemBg" Property="Background" Value="#24FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="#707078"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

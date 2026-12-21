@@ -8,6 +8,9 @@
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         Focusable="False"
+        AllowDrop="True"
+        DragEnter="Window_DragEnter"
+        DragOver="Window_DragEnter"
         MouseEnter="Window_MouseEnter">
     <Grid>
         <Border x:Name="PillIndicator"

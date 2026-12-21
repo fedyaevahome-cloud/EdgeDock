@@ -1,4 +1,7 @@
+using System.Diagnostics;
+using System.Reflection;
 using System.Windows;
+using System.Windows.Navigation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -96,6 +99,10 @@ public partial class SettingsWindow : Window
             OpacityValueText.Text = $"{Math.Round(OpacitySlider.Value)}%";
             WidthValueText.Text = $"{Math.Round(WidthSlider.Value)} px";
             HideDelayText.Text = $"{Math.Round(HideDelaySlider.Value)} мс";
+
+            var ver = Assembly.GetExecutingAssembly().GetName().Version;
+            if (AppVersionText is not null && ver is not null)
+                AppVersionText.Text = $"EdgeDock v{ver.Major}.{ver.Minor}.{ver.Build}";
 
             UpdateCustomColorVisibility();
         }
@@ -319,6 +326,16 @@ public partial class SettingsWindow : Window
                 MessageBox.Show($"Ошибка импорта: {ex.Message}", "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
+    }
+
+    private void AboutLink_RequestNavigate(object sender, RequestNavigateEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch { }
+        e.Handled = true;
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

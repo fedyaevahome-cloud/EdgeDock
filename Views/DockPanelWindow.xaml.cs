@@ -27,6 +27,7 @@ public partial class DockPanelWindow : Window
     private readonly List<FileSystemWatcher> _watchers = new();
     private HwndSource? _hwndSource;
     private readonly DispatcherTimer _themeChangeDebounceTimer;
+    private readonly DispatcherTimer _fullscreenMonitorTimer;
     private const int WM_SETTINGCHANGE = 0x001A;
     private const int WM_THEMECHANGED = 0x031A;
     private const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
@@ -86,9 +87,16 @@ public partial class DockPanelWindow : Window
         _themeChangeDebounceTimer.Tick += (_, _) =>
         {
             _themeChangeDebounceTimer.Stop();
+        _fullscreenMonitorTimer.Stop();
             if (_config.ColorMode == ColorMode.SystemTaskbar)
                 ApplyConfig(_config);
         };
+
+        _fullscreenMonitorTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(1200)
+        };
+        _fullscreenMonitorTimer.Tick += (_, _) => UpdateTopmostState();
 
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
@@ -128,9 +136,30 @@ public partial class DockPanelWindow : Window
 
     private void UpdateTopmostState()
     {
-        // Если панель закреплена — она НЕ должна перекрывать полноэкранные игры и другие окна.
-        // Пока открыты настройки, держим её видимой для live-превью.
-        Topmost = _isSettingsPreviewActive || !_config.IsPinned;
+        if (_isSettingsPreviewActive)
+        {
+            Topmost = true;
+            return;
+        }
+
+        // Поверх обычных окон (Проводник, браузер и т.д.) закреплённая панель остаётся видимой,
+        // но автоматически уходит на задний план при запуске полноэкранной игры или презентации.
+        bool fullscreenActive = Win11Interop.IsFullscreenAppActive();
+        bool desiredTopmost = !fullscreenActive;
+
+        if (Topmost != desiredTopmost)
+            Topmost = desiredTopmost;
+
+        if (_config.IsPinned && IsVisible)
+        {
+            if (!_fullscreenMonitorTimer.IsEnabled)
+                _fullscreenMonitorTimer.Start();
+        }
+        else
+        {
+            if (_fullscreenMonitorTimer.IsEnabled)
+                _fullscreenMonitorTimer.Stop();
+        }
     }
 
     private IntPtr WindowProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -158,6 +187,7 @@ public partial class DockPanelWindow : Window
     private void ScheduleThemeRefresh()
     {
         _themeChangeDebounceTimer.Stop();
+        _fullscreenMonitorTimer.Stop();
         _themeChangeDebounceTimer.Start();
     }
 
@@ -171,6 +201,7 @@ public partial class DockPanelWindow : Window
         _accentBrush = new SolidColorBrush(_accentColor);
         _accentBrush.Freeze();
         PanelLogoPath.Fill = _accentBrush;
+        ThisPcIconPath.Stroke = _accentBrush;
 
         Color baseColor;
         if (_config.ColorMode == ColorMode.SystemTaskbar)
@@ -216,7 +247,7 @@ public partial class DockPanelWindow : Window
         }
 
         TitleText.Foreground = _primaryText;
-        FooterHint.Foreground = _secondaryText;
+        ThisPcText.Foreground = _primaryText;
         AddGroupBtn.Foreground = _primaryText;
         SettingsBtn.Foreground = _primaryText;
         HideBtn.Foreground = _primaryText;
@@ -236,7 +267,7 @@ public partial class DockPanelWindow : Window
             ? new SolidColorBrush(Color.FromArgb(0x45, _accentColor.R, _accentColor.G, _accentColor.B))
             : new SolidColorBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
         PinBtn.ToolTip = _config.IsPinned
-            ? "Закреплено (не перекрывает полноэкранные игры и окна)"
+            ? "Закреплено (поверх обычных окон, прячется за полноэкранными играми)"
             : "Закрепить панель на рабочем столе";
     }
 
@@ -813,7 +844,7 @@ public partial class DockPanelWindow : Window
 
         btn.MouseEnter += (_, _) => btn.Background = _cardHover;
         btn.MouseLeave += (_, _) => btn.Background = _config.Layout == LayoutTheme.Tiles ? _cardHover : Brushes.Transparent;
-        btn.Click += (_, _) => LaunchPath(item.TargetPath, item.Arguments);
+        btn.Click += (_, _) => LaunchPath(item.TargetPath, item.Arguments, item);
 
         if (!isLiveFolderItem)
         {
@@ -850,7 +881,7 @@ public partial class DockPanelWindow : Window
 
         var ctx = new ContextMenu();
         var openItem = new MenuItem { Header = "Открыть" };
-        openItem.Click += (_, _) => LaunchPath(item.TargetPath, item.Arguments);
+        openItem.Click += (_, _) => LaunchPath(item.TargetPath, item.Arguments, item);
         ctx.Items.Add(openItem);
 
         var revealItem = new MenuItem { Header = "Показать в проводнике" };
@@ -882,6 +913,7 @@ public partial class DockPanelWindow : Window
             var removeItem = new MenuItem { Header = "Удалить из группы" };
             removeItem.Click += (_, _) =>
             {
+                DeleteManagedShortcutIfOwned(item.TargetPath);
                 group.Items.Remove(item);
                 ConfigService.Save(_config);
                 RebuildGroups();
@@ -993,7 +1025,9 @@ public partial class DockPanelWindow : Window
             {
                 foreach (var item in picker.SelectedItems)
                 {
-                    if (!group.Items.Exists(x => string.Equals(x.TargetPath, item.TargetPath, StringComparison.OrdinalIgnoreCase)))
+                    if (!item.IsFolder)
+                        item.TargetPath = PreserveShortcutIfNeeded(item.TargetPath);
+                    if (!group.Items.Exists(x => string.Equals(x.Name, item.Name, StringComparison.OrdinalIgnoreCase)))
                         group.Items.Add(item);
                 }
                 group.IsExpanded = true;
@@ -1004,15 +1038,106 @@ public partial class DockPanelWindow : Window
         finally { _isDialogOpen = false; }
     }
 
-    private void LaunchPath(string path, string arguments = "")
+    private static readonly string ManagedShortcutsDir = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "EdgeDock", "shortcuts");
+
+    private static string PreserveShortcutIfNeeded(string originalPath)
+    {
+        try
+        {
+            string ext = Path.GetExtension(originalPath);
+            if (!string.Equals(ext, ".lnk", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(ext, ".url", StringComparison.OrdinalIgnoreCase))
+                return originalPath;
+
+            if (!File.Exists(originalPath))
+                return originalPath;
+
+            if (originalPath.StartsWith(ManagedShortcutsDir, StringComparison.OrdinalIgnoreCase))
+                return originalPath;
+
+            Directory.CreateDirectory(ManagedShortcutsDir);
+            string baseName = Path.GetFileNameWithoutExtension(originalPath);
+            string safeBase = string.Concat(baseName.Split(Path.GetInvalidFileNameChars()));
+            if (string.IsNullOrWhiteSpace(safeBase)) safeBase = "shortcut";
+
+            string dest = Path.Combine(ManagedShortcutsDir, $"{safeBase}_{Guid.NewGuid().ToString("N")[..6]}{ext}");
+            File.Copy(originalPath, dest, overwrite: true);
+            return dest;
+        }
+        catch
+        {
+            return originalPath;
+        }
+    }
+
+    private static void DeleteManagedShortcutIfOwned(string path)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(path) &&
+                path.StartsWith(ManagedShortcutsDir, StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch { }
+    }
+
+    private static string? TryFindShortcutFallback(string missingPath)
+    {
+        string fileName = Path.GetFileName(missingPath);
+        if (string.IsNullOrWhiteSpace(fileName)) return null;
+
+        string[] searchRoots =
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+            Environment.GetFolderPath(Environment.SpecialFolder.Programs)
+        };
+
+        foreach (string dir in searchRoots)
+        {
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
+            try
+            {
+                string direct = Path.Combine(dir, fileName);
+                if (File.Exists(direct)) return direct;
+
+                string? found = Directory.EnumerateFiles(dir, fileName, SearchOption.AllDirectories).FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(found)) return found;
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    private void LaunchPath(string path, string arguments = "", ShortcutItem? ownerItem = null)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
 
         bool isDir = Directory.Exists(path);
         if (!isDir && !File.Exists(path))
         {
-            MessageBox.Show($"Файл или ярлык не найден:\n{path}", "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            string? recovered = TryFindShortcutFallback(path);
+            if (!string.IsNullOrWhiteSpace(recovered))
+            {
+                string preserved = PreserveShortcutIfNeeded(recovered);
+                path = preserved;
+                if (ownerItem is not null)
+                {
+                    ownerItem.TargetPath = preserved;
+                    ConfigService.Save(_config);
+                }
+            }
+            else
+            {
+                MessageBox.Show($"Файл или ярлык не найден:\n{path}\n\nУдалите его из панели или добавьте заново.", "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
         }
 
         string workDir = isDir ? path : (Path.GetDirectoryName(path) ?? string.Empty);
@@ -1191,12 +1316,13 @@ public partial class DockPanelWindow : Window
             string name = isDir ? Path.GetFileName(path.TrimEnd('\\')) : Path.GetFileNameWithoutExtension(path);
             if (string.IsNullOrWhiteSpace(name)) name = path;
 
-            if (!group.Items.Exists(x => string.Equals(x.TargetPath, path, StringComparison.OrdinalIgnoreCase)))
+            string storedPath = isDir ? path : PreserveShortcutIfNeeded(path);
+            if (!group.Items.Exists(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase) && x.IsFolder == isDir))
             {
                 group.Items.Add(new ShortcutItem
                 {
                     Name = name,
-                    TargetPath = path,
+                    TargetPath = storedPath,
                     IsFolder = isDir,
                     IconKey = isDir ? "folder" : "default"
                 });
@@ -1213,6 +1339,7 @@ public partial class DockPanelWindow : Window
         _hideTimer.Stop();
         _watcherDebounceTimer.Stop();
         _themeChangeDebounceTimer.Stop();
+        _fullscreenMonitorTimer.Stop();
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         if (_hwndSource is not null)
         {
@@ -1222,5 +1349,115 @@ public partial class DockPanelWindow : Window
         DisposeWatchers();
         _allowClose = true;
         Close();
+    }
+
+    private void ThisPc_MouseEnter(object sender, MouseEventArgs e)
+    {
+        ThisPcBorder.Background = _cardHover;
+    }
+
+    private void ThisPc_MouseLeave(object sender, MouseEventArgs e)
+    {
+        ThisPcBorder.Background = new SolidColorBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
+    }
+
+    private void ThisPc_LeftClick(object sender, MouseButtonEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", "shell:MyComputerFolder") { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private void TrashMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        _isDialogOpen = true;
+        _hideTimer.Stop();
+    }
+
+    private void TrashMenu_Closed(object sender, RoutedEventArgs e)
+    {
+        _isDialogOpen = false;
+        if (!_config.IsPinned && !_isSettingsPreviewActive && !IsMouseOver)
+            _hideTimer.Start();
+    }
+
+    private void Trash_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(InternalDragFormat))
+        {
+            e.Effects = e.Data.GetDataPresent(InternalDragFormat) ? DragDropEffects.Move : DragDropEffects.Link;
+            TrashDropBorder.Background = new SolidColorBrush(Color.FromArgb(0x48, 0xFF, 0x5A, 0x5A));
+            TrashDropBorder.BorderBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+        }
+        e.Handled = true;
+    }
+
+    private void Trash_DragLeave(object sender, DragEventArgs e)
+    {
+        TrashDropBorder.Background = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0x6B, 0x6B));
+        TrashDropBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0x6B, 0x6B));
+    }
+
+    private void Trash_Drop(object sender, DragEventArgs e)
+    {
+        Trash_DragLeave(sender, e);
+
+        // Удаление ярлыка прямо с панели EdgeDock
+        if (e.Data.GetDataPresent(InternalDragFormat) && _draggedItem is not null && _draggedFromGroup is not null)
+        {
+            DeleteManagedShortcutIfOwned(_draggedItem.TargetPath);
+            _draggedFromGroup.Items.Remove(_draggedItem);
+            _draggedItem = null;
+            _draggedFromGroup = null;
+            ConfigService.Save(_config);
+            RebuildGroups();
+            e.Handled = true;
+            return;
+        }
+
+        // Отправка перетащенных файлов / папок в корзину Windows
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+        {
+            foreach (string path in paths)
+            {
+                if (File.Exists(path) || Directory.Exists(path))
+                    Win11Interop.SendToRecycleBin(path);
+            }
+            e.Handled = true;
+        }
+    }
+
+    private void Trash_LeftClick(object sender, MouseButtonEventArgs e) => TrashOpen_Click(sender, e);
+
+    private void TrashOpen_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", "shell:RecycleBinFolder") { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private async void TrashEmpty_Click(object sender, RoutedEventArgs e)
+    {
+        _isDialogOpen = true;
+        _hideTimer.Stop();
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            await System.Threading.Tasks.Task.Run(() => Win11Interop.EmptyRecycleBin(hwnd));
+        }
+        finally
+        {
+            _isDialogOpen = false;
+            if (!_config.IsPinned && !_isSettingsPreviewActive && !IsMouseOver)
+                _hideTimer.Start();
+        }
     }
 }

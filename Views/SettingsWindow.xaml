@@ -300,6 +300,26 @@
                 </StackPanel>
             </Border>
 
+            <!-- О программе -->
+            <Border Background="#2A2A2D" CornerRadius="10" Padding="14" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Text="О программе" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                    <TextBlock x:Name="AppVersionText" Text="EdgeDock v3.0.2" FontSize="12" Foreground="#D4D4DC" Margin="0,0,0,2"/>
+                    <TextBlock FontSize="12" Foreground="#B4B4BE" Margin="0,0,0,2">
+                        <Run Text="Разработчик: "/>
+                        <Hyperlink NavigateUri="https://fedyaevas.com" Foreground="#60CDFF" RequestNavigate="AboutLink_RequestNavigate">
+                            <Run Text="Fedyaevas.com"/>
+                        </Hyperlink>
+                    </TextBlock>
+                    <TextBlock FontSize="12" Foreground="#B4B4BE">
+                        <Run Text="Лицензия: "/>
+                        <Hyperlink NavigateUri="https://github.com/fedyaevahome-cloud/EdgeDock/blob/main/LICENSE" Foreground="#60CDFF" RequestNavigate="AboutLink_RequestNavigate">
+                            <Run Text="MIT License"/>
+                        </Hyperlink>
+                    </TextBlock>
+                </StackPanel>
+            </Border>
+
             <!-- Кнопки -->
             <Grid>
                 <Grid.ColumnDefinitions>
