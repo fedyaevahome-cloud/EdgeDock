@@ -396,4 +396,53 @@ public static class Win11Interop
         }
         catch { }
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    private const int VK_LBUTTON = 0x01;
+
+    /// <summary>
+    /// Возвращает true, если реальный курсор мыши находится внутри экранного прямоугольника окна (с небольшим запасом).
+    /// </summary>
+    public static bool IsCursorInsideWindow(Window window, int marginPx = 0)
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return false;
+            if (!GetCursorPos(out var pt) || !GetWindowRect(hwnd, out var rc))
+                return false;
+
+            return pt.X >= rc.Left - marginPx &&
+                   pt.X <= rc.Right + marginPx &&
+                   pt.Y >= rc.Top - marginPx &&
+                   pt.Y <= rc.Bottom + marginPx;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Возвращает true, если левая кнопка мыши сейчас зажата (например, идёт перетаскивание).
+    /// </summary>
+    public static bool IsLeftMouseButtonDown()
+    {
+        try { return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0; }
+        catch { return false; }
+    }
 }

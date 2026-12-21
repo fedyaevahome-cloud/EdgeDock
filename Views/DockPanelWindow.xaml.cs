@@ -28,6 +28,7 @@ public partial class DockPanelWindow : Window
     private HwndSource? _hwndSource;
     private readonly DispatcherTimer _themeChangeDebounceTimer;
     private readonly DispatcherTimer _fullscreenMonitorTimer;
+    private readonly DispatcherTimer _autoHideWatchdogTimer;
     private const int WM_SETTINGCHANGE = 0x001A;
     private const int WM_THEMECHANGED = 0x031A;
     private const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
@@ -67,8 +68,14 @@ public partial class DockPanelWindow : Window
         _hideTimer.Tick += (_, _) =>
         {
             _hideTimer.Stop();
-            if (!_isDialogOpen && !_isSettingsPreviewActive && !_isDraggingOver && !_config.IsPinned && !IsMouseOver)
+            if (_isDraggingOver && !Win11Interop.IsLeftMouseButtonDown())
+                _isDraggingOver = false;
+
+            if (!_isDialogOpen && !_isSettingsPreviewActive && !_isDraggingOver && !_config.IsPinned &&
+                !Win11Interop.IsCursorInsideWindow(this))
+            {
                 HidePanel();
+            }
         };
 
         _watcherDebounceTimer = new DispatcherTimer
@@ -98,6 +105,39 @@ public partial class DockPanelWindow : Window
         };
         _fullscreenMonitorTimer.Tick += (_, _) => UpdateTopmostState();
 
+        // Лёгкий сторожевой таймер (работает только пока панель видна и не закреплена):
+        // предотвращает «зависание» панели, если WPF пропустил MouseLeave или DragLeave.
+        _autoHideWatchdogTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _autoHideWatchdogTimer.Tick += (_, _) =>
+        {
+            if (!IsVisible || _config.IsPinned || _isSettingsPreviewActive || _isHiding)
+            {
+                _autoHideWatchdogTimer.Stop();
+                return;
+            }
+
+            if (_isDraggingOver && !Win11Interop.IsLeftMouseButtonDown())
+                _isDraggingOver = false;
+
+            if (_isDialogOpen || _isDraggingOver)
+            {
+                _hideTimer.Stop();
+                return;
+            }
+
+            if (Win11Interop.IsCursorInsideWindow(this))
+            {
+                _hideTimer.Stop();
+            }
+            else if (!_hideTimer.IsEnabled)
+            {
+                _hideTimer.Start();
+            }
+        };
+
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         SourceInitialized += (_, _) =>
@@ -124,12 +164,37 @@ public partial class DockPanelWindow : Window
         if (active)
         {
             _hideTimer.Stop();
+            _autoHideWatchdogTimer.Stop();
             ShowPanel();
         }
         else
         {
             UpdateTopmostState();
-            if (!_config.IsPinned && !IsMouseOver)
+            UpdateWatchdogState();
+            ScheduleHideIfNeeded();
+        }
+    }
+
+    private void UpdateWatchdogState()
+    {
+        if (IsVisible && !_config.IsPinned && !_isSettingsPreviewActive && !_isHiding)
+        {
+            if (!_autoHideWatchdogTimer.IsEnabled)
+                _autoHideWatchdogTimer.Start();
+        }
+        else
+        {
+            if (_autoHideWatchdogTimer.IsEnabled)
+                _autoHideWatchdogTimer.Stop();
+        }
+    }
+
+    private void ScheduleHideIfNeeded()
+    {
+        if (!_isDialogOpen && !_isSettingsPreviewActive && !_isDraggingOver && !_config.IsPinned &&
+            !Win11Interop.IsCursorInsideWindow(this))
+        {
+            if (!_hideTimer.IsEnabled)
                 _hideTimer.Start();
         }
     }
@@ -160,6 +225,7 @@ public partial class DockPanelWindow : Window
             if (_fullscreenMonitorTimer.IsEnabled)
                 _fullscreenMonitorTimer.Stop();
         }
+        UpdateWatchdogState();
     }
 
     private IntPtr WindowProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -321,6 +387,7 @@ public partial class DockPanelWindow : Window
         var fadeEase = new CubicEase { EasingMode = EasingMode.EaseOut };
         BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = fadeEase });
         SlideTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(290)) { EasingFunction = slideEase });
+        UpdateWatchdogState();
         PanelShown?.Invoke();
     }
 
@@ -338,6 +405,8 @@ public partial class DockPanelWindow : Window
             {
                 _isHiding = false;
                 Hide();
+                _autoHideWatchdogTimer.Stop();
+                _isDraggingOver = false;
                 PanelHidden?.Invoke();
             }
         };
@@ -399,7 +468,7 @@ public partial class DockPanelWindow : Window
         menu.Items.Add(exitItem);
 
         _isDialogOpen = true;
-        menu.Closed += (_, _) => _isDialogOpen = false;
+        menu.Closed += (_, _) => { _isDialogOpen = false; ScheduleHideIfNeeded(); };
         menu.PlacementTarget = PanelIconButton;
         menu.IsOpen = true;
     }
@@ -763,7 +832,7 @@ public partial class DockPanelWindow : Window
         };
 
         _isDialogOpen = true;
-        popup.Closed += (_, _) => _isDialogOpen = false;
+        popup.Closed += (_, _) => { _isDialogOpen = false; ScheduleHideIfNeeded(); };
         popup.IsOpen = true;
     }
 
@@ -895,8 +964,10 @@ public partial class DockPanelWindow : Window
                 finally
                 {
                     _isDialogOpen = false;
+                    _isDraggingOver = false;
                     _draggedItem = null;
                     _draggedFromGroup = null;
+                    ScheduleHideIfNeeded();
                 }
             };
         }
@@ -944,7 +1015,7 @@ public partial class DockPanelWindow : Window
         }
 
         ctx.Opened += (_, _) => _isDialogOpen = true;
-        ctx.Closed += (_, _) => _isDialogOpen = false;
+        ctx.Closed += (_, _) => { _isDialogOpen = false; ScheduleHideIfNeeded(); };
         btn.ContextMenu = ctx;
 
         return btn;
@@ -980,7 +1051,7 @@ public partial class DockPanelWindow : Window
                         RebuildGroups();
                     }
                 }
-                finally { _isDialogOpen = false; }
+                finally { _isDialogOpen = false; ScheduleHideIfNeeded(); }
             };
             menu.Items.Add(linkItem);
         }
@@ -1033,7 +1104,7 @@ public partial class DockPanelWindow : Window
         menu.Items.Add(deleteItem);
 
         menu.Opened += (_, _) => _isDialogOpen = true;
-        menu.Closed += (_, _) => _isDialogOpen = false;
+        menu.Closed += (_, _) => { _isDialogOpen = false; ScheduleHideIfNeeded(); };
         return menu;
     }
 
@@ -1057,7 +1128,7 @@ public partial class DockPanelWindow : Window
                 RebuildGroups();
             }
         }
-        finally { _isDialogOpen = false; }
+        finally { _isDialogOpen = false; ScheduleHideIfNeeded(); }
     }
 
     private static readonly string ManagedShortcutsDir = Path.Combine(
@@ -1242,12 +1313,10 @@ public partial class DockPanelWindow : Window
 
     private void Window_DragLeave(object sender, DragEventArgs e)
     {
-        Point pos = e.GetPosition(this);
-        if (pos.X <= 0 || pos.Y <= 0 || pos.X >= ActualWidth || pos.Y >= ActualHeight)
+        if (!Win11Interop.IsCursorInsideWindow(this, marginPx: 2))
         {
             _isDraggingOver = false;
-            if (!_isDialogOpen && !_isSettingsPreviewActive && !_config.IsPinned)
-                _hideTimer.Start();
+            ScheduleHideIfNeeded();
         }
     }
 
@@ -1384,6 +1453,7 @@ public partial class DockPanelWindow : Window
     public void ShutdownCleanly()
     {
         _hideTimer.Stop();
+        _autoHideWatchdogTimer.Stop();
         _watcherDebounceTimer.Stop();
         _themeChangeDebounceTimer.Stop();
         _fullscreenMonitorTimer.Stop();
