@@ -1,0 +1,1041 @@
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using EdgeDock.Models;
+using EdgeDock.Services;
+using Microsoft.Win32;
+using Path = System.IO.Path;
+
+namespace EdgeDock.Views;
+
+public partial class DockPanelWindow : Window
+{
+    private AppConfig _config;
+    private readonly Action _openSettings;
+    private readonly Action _exitApp;
+    private readonly DispatcherTimer _hideTimer;
+    private readonly DispatcherTimer _watcherDebounceTimer;
+    private readonly List<FileSystemWatcher> _watchers = new();
+
+    private bool _allowClose;
+    private bool _isDialogOpen;
+    private bool _isSettingsPreviewActive;
+    private bool _isDark = true;
+    private Color _currentBaseColor = Color.FromRgb(0x20, 0x20, 0x20);
+    private Color _accentColor = Color.FromRgb(0x60, 0xCD, 0xFF);
+    private Brush _accentBrush = new SolidColorBrush(Color.FromRgb(0x60, 0xCD, 0xFF));
+    private Brush _primaryText = Brushes.White;
+    private Brush _secondaryText = new SolidColorBrush(Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF));
+    private Brush _cardHover = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+    private Brush _groupBg = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
+    private string _searchQuery = string.Empty;
+
+    public event Action? PanelShown;
+    public event Action? PanelHidden;
+
+    public DockPanelWindow(AppConfig config, Action openSettings, Action exitApp)
+    {
+        InitializeComponent();
+        _config = config;
+        _openSettings = openSettings;
+        _exitApp = exitApp;
+
+        _hideTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(Math.Clamp(_config.AutoHideDelayMs, 100, 3000))
+        };
+        _hideTimer.Tick += (_, _) =>
+        {
+            _hideTimer.Stop();
+            if (!_isDialogOpen && !_isSettingsPreviewActive && !_config.IsPinned && !IsMouseOver)
+                HidePanel();
+        };
+
+        _watcherDebounceTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(350)
+        };
+        _watcherDebounceTimer.Tick += (_, _) =>
+        {
+            _watcherDebounceTimer.Stop();
+            RebuildGroups();
+        };
+
+        SourceInitialized += (_, _) =>
+        {
+            Win11Interop.HideFromAltTab(this);
+            Win11Interop.ApplyGlassBackdrop(this, _config.GlassStyle, _currentBaseColor, _config.Opacity, _isDark);
+        };
+
+        Closing += (_, e) =>
+        {
+            if (!_allowClose)
+            {
+                e.Cancel = true;
+                HidePanel();
+            }
+        };
+    }
+
+    public void SetSettingsPreviewActive(bool active)
+    {
+        _isSettingsPreviewActive = active;
+        if (active)
+        {
+            _hideTimer.Stop();
+            ShowPanel();
+        }
+        else
+        {
+            UpdateTopmostState();
+            if (!_config.IsPinned && !IsMouseOver)
+                _hideTimer.Start();
+        }
+    }
+
+    private void UpdateTopmostState()
+    {
+        // Если панель закреплена — она НЕ должна перекрывать полноэкранные игры и другие окна.
+        // Пока открыты настройки, держим её видимой для live-превью.
+        Topmost = _isSettingsPreviewActive || !_config.IsPinned;
+    }
+
+    public void ApplyConfig(AppConfig config)
+    {
+        _config = config;
+        _hideTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(_config.AutoHideDelayMs, 100, 3000));
+        UpdateTopmostState();
+
+        _accentColor = Win11Interop.ParseHexColor(_config.AccentColorHex, Color.FromRgb(0x60, 0xCD, 0xFF));
+        _accentBrush = new SolidColorBrush(_accentColor);
+        _accentBrush.Freeze();
+        PanelLogoPath.Fill = _accentBrush;
+
+        Color baseColor;
+        if (_config.ColorMode == ColorMode.SystemTaskbar)
+        {
+            (baseColor, _isDark) = Win11Interop.GetWindowsTaskbarColor();
+        }
+        else
+        {
+            baseColor = Win11Interop.ParseHexColor(_config.CustomColorHex, Color.FromRgb(0x20, 0x20, 0x20));
+            _isDark = Win11Interop.IsColorDark(baseColor);
+        }
+
+        byte alpha = _config.GlassStyle == GlassStyle.FrostedBlur
+            ? (byte)Math.Round(Math.Clamp(_config.Opacity, 0.08, 0.90) * 165)
+            : (byte)Math.Round(Math.Clamp(_config.Opacity, 0.15, 1.0) * 255);
+        RootBorder.Background = _config.GlassStyle == GlassStyle.Mica
+            ? new SolidColorBrush(Color.FromArgb((byte)Math.Min(alpha, (byte)110), baseColor.R, baseColor.G, baseColor.B))
+            : new SolidColorBrush(Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B));
+
+        if (_isDark)
+        {
+            _primaryText = Brushes.White;
+            _secondaryText = new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
+            _cardHover = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+            _groupBg = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF));
+            RootBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+            SearchBorder.Background = new SolidColorBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
+            SearchBox.Foreground = Brushes.White;
+            SearchBox.CaretBrush = Brushes.White;
+            SearchPlaceholder.Foreground = new SolidColorBrush(Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF));
+        }
+        else
+        {
+            _primaryText = new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1C));
+            _secondaryText = new SolidColorBrush(Color.FromRgb(0x55, 0x55, 0x5B));
+            _cardHover = new SolidColorBrush(Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
+            _groupBg = new SolidColorBrush(Color.FromArgb(0x10, 0x00, 0x00, 0x00));
+            RootBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x24, 0x00, 0x00, 0x00));
+            SearchBorder.Background = new SolidColorBrush(Color.FromArgb(0x12, 0x00, 0x00, 0x00));
+            SearchBox.Foreground = _primaryText;
+            SearchBox.CaretBrush = _primaryText;
+            SearchPlaceholder.Foreground = _secondaryText;
+        }
+
+        TitleText.Foreground = _primaryText;
+        FooterHint.Foreground = _secondaryText;
+        AddGroupBtn.Foreground = _primaryText;
+        SettingsBtn.Foreground = _primaryText;
+        HideBtn.Foreground = _primaryText;
+        SearchBorder.Visibility = _config.ShowSearchBar ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePinVisual();
+
+        _currentBaseColor = baseColor;
+        Win11Interop.ApplyGlassBackdrop(this, _config.GlassStyle, _currentBaseColor, _config.Opacity, _isDark);
+        PositionPanel();
+        RebuildWatchers();
+        RebuildGroups();
+    }
+
+    private void UpdatePinVisual()
+    {
+        PinBtn.Background = _config.IsPinned
+            ? new SolidColorBrush(Color.FromArgb(0x45, _accentColor.R, _accentColor.G, _accentColor.B))
+            : new SolidColorBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
+        PinBtn.ToolTip = _config.IsPinned
+            ? "Закреплено (не перекрывает полноэкранные игры и окна)"
+            : "Закрепить панель на рабочем столе";
+    }
+
+    private void PositionPanel()
+    {
+        var workArea = SystemParameters.WorkArea;
+        Width = Math.Clamp(_config.PanelWidth, 240, 520);
+        Height = Math.Min(workArea.Height - 24, Math.Max(420, workArea.Height * 0.88));
+        Top = workArea.Top + (workArea.Height - Height) / 2.0;
+        Left = _config.Edge == DockEdge.Left ? workArea.Left : workArea.Right - Width;
+    }
+
+    public void ShowPanel()
+    {
+        _hideTimer.Stop();
+        UpdateTopmostState();
+        PositionPanel();
+
+        double offset = _config.Edge == DockEdge.Left ? -18 : 18;
+        if (!IsVisible)
+        {
+            Opacity = 0;
+            SlideTransform.X = offset;
+            Show();
+        }
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+        SlideTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+        PanelShown?.Invoke();
+    }
+
+    public void HidePanel()
+    {
+        if (!IsVisible || _isSettingsPreviewActive) return;
+
+        double offset = _config.Edge == DockEdge.Left ? -18 : 18;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var fade = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease };
+        fade.Completed += (_, _) =>
+        {
+            if (Opacity <= 0.01 && !_isSettingsPreviewActive)
+            {
+                Hide();
+                PanelHidden?.Invoke();
+            }
+        };
+
+        BeginAnimation(OpacityProperty, fade);
+        SlideTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(offset, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+    }
+
+    private void Window_MouseEnter(object sender, MouseEventArgs e) => _hideTimer.Stop();
+
+    private void Window_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (!_isDialogOpen && !_isSettingsPreviewActive && !_config.IsPinned)
+            _hideTimer.Start();
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            if (!string.IsNullOrEmpty(SearchBox.Text))
+                SearchBox.Clear();
+            else if (!_config.IsPinned && !_isSettingsPreviewActive)
+                HidePanel();
+            e.Handled = true;
+        }
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        _searchQuery = (SearchBox.Text ?? string.Empty).Trim();
+        SearchPlaceholder.Visibility = string.IsNullOrEmpty(_searchQuery) ? Visibility.Visible : Visibility.Collapsed;
+        RebuildGroups();
+    }
+
+    private void Pin_Click(object sender, RoutedEventArgs e)
+    {
+        _config.IsPinned = !_config.IsPinned;
+        UpdateTopmostState();
+        UpdatePinVisual();
+        ConfigService.Save(_config);
+    }
+
+    private void PanelIconButton_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        AddLayoutOption(menu, "Сетка (3 колонки)", LayoutTheme.Grid);
+        AddLayoutOption(menu, "Список", LayoutTheme.List);
+        AddLayoutOption(menu, "Компактный (только иконки)", LayoutTheme.Compact);
+        AddLayoutOption(menu, "Плитки Windows 11", LayoutTheme.Tiles);
+        menu.Items.Add(new Separator());
+
+        var settingsItem = new MenuItem { Header = "Настройки..." };
+        settingsItem.Click += (_, _) => _openSettings();
+        menu.Items.Add(settingsItem);
+
+        var exitItem = new MenuItem { Header = "Выйти из EdgeDock" };
+        exitItem.Click += (_, _) => _exitApp();
+        menu.Items.Add(exitItem);
+
+        _isDialogOpen = true;
+        menu.Closed += (_, _) => _isDialogOpen = false;
+        menu.PlacementTarget = PanelIconButton;
+        menu.IsOpen = true;
+    }
+
+    private void AddLayoutOption(ContextMenu menu, string label, LayoutTheme theme)
+    {
+        var item = new MenuItem
+        {
+            Header = label,
+            IsCheckable = true,
+            IsChecked = _config.Layout == theme
+        };
+        item.Click += (_, _) =>
+        {
+            _config.Layout = theme;
+            ConfigService.Save(_config);
+            RebuildGroups();
+        };
+        menu.Items.Add(item);
+    }
+
+    private void RebuildWatchers()
+    {
+        DisposeWatchers();
+
+        foreach (var group in _config.Groups)
+        {
+            if (string.IsNullOrWhiteSpace(group.LinkedFolderPath) || !Directory.Exists(group.LinkedFolderPath))
+                continue;
+
+            try
+            {
+                var watcher = new FileSystemWatcher(group.LinkedFolderPath)
+                {
+                    IncludeSubdirectories = false,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
+                    EnableRaisingEvents = true
+                };
+                watcher.Created += OnWatchedFolderChanged;
+                watcher.Deleted += OnWatchedFolderChanged;
+                watcher.Renamed += OnWatchedFolderChanged;
+                _watchers.Add(watcher);
+            }
+            catch { }
+        }
+    }
+
+    private void OnWatchedFolderChanged(object sender, FileSystemEventArgs e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _watcherDebounceTimer.Stop();
+            _watcherDebounceTimer.Start();
+        });
+    }
+
+    private void DisposeWatchers()
+    {
+        foreach (var w in _watchers)
+        {
+            try
+            {
+                w.EnableRaisingEvents = false;
+                w.Created -= OnWatchedFolderChanged;
+                w.Deleted -= OnWatchedFolderChanged;
+                w.Renamed -= OnWatchedFolderChanged;
+                w.Dispose();
+            }
+            catch { }
+        }
+        _watchers.Clear();
+    }
+
+    private List<ShortcutItem> GetDisplayedItems(ShortcutGroup group)
+    {
+        IEnumerable<ShortcutItem> source = group.Items;
+
+        if (!string.IsNullOrWhiteSpace(group.LinkedFolderPath) && Directory.Exists(group.LinkedFolderPath))
+        {
+            try
+            {
+                var liveItems = new List<ShortcutItem>();
+                foreach (var dir in Directory.EnumerateDirectories(group.LinkedFolderPath).Take(30))
+                {
+                    liveItems.Add(new ShortcutItem
+                    {
+                        Name = Path.GetFileName(dir),
+                        TargetPath = dir,
+                        IsFolder = true
+                    });
+                }
+                foreach (var file in Directory.EnumerateFiles(group.LinkedFolderPath).Take(40))
+                {
+                    liveItems.Add(new ShortcutItem
+                    {
+                        Name = Path.GetFileNameWithoutExtension(file),
+                        TargetPath = file,
+                        IsFolder = false
+                    });
+                }
+                source = liveItems;
+            }
+            catch { }
+        }
+
+        if (!string.IsNullOrEmpty(_searchQuery))
+        {
+            source = source.Where(i => i.Name.Contains(_searchQuery, StringComparison.CurrentCultureIgnoreCase));
+        }
+
+        return source.ToList();
+    }
+
+    private void RebuildGroups()
+    {
+        GroupsContainer.Children.Clear();
+
+        for (int idx = 0; idx < _config.Groups.Count; idx++)
+        {
+            var group = _config.Groups[idx];
+            var items = GetDisplayedItems(group);
+
+            if (!string.IsNullOrEmpty(_searchQuery) && items.Count == 0)
+                continue;
+
+            var groupCard = new Border
+            {
+                Background = _groupBg,
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8),
+                Margin = new Thickness(0, 0, 0, 8),
+                AllowDrop = string.IsNullOrWhiteSpace(group.LinkedFolderPath),
+                Tag = group
+            };
+
+            groupCard.DragOver += GroupCard_DragOver;
+            groupCard.Drop += GroupCard_Drop;
+
+            var stack = new StackPanel();
+            var header = new Grid { Margin = new Thickness(2, 0, 2, (group.IsExpanded || !string.IsNullOrEmpty(_searchQuery)) ? 6 : 0) };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var iconBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["FluentIconButton"],
+                Width = 26,
+                Height = 26,
+                ToolTip = "Сменить иконку группы",
+                Content = new System.Windows.Shapes.Path
+                {
+                    Data = IconPackService.GetGeometry(group.IconKey),
+                    Fill = _accentBrush,
+                    Width = 15,
+                    Height = 15,
+                    Stretch = Stretch.Uniform
+                }
+            };
+            iconBtn.Click += (_, _) => ShowIconPickerPopup(iconBtn, group);
+            Grid.SetColumn(iconBtn, 0);
+            header.Children.Add(iconBtn);
+
+            var titleHost = new Grid { Margin = new Thickness(6, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+            string suffix = !string.IsNullOrWhiteSpace(group.LinkedFolderPath) ? " • live" : string.Empty;
+            var nameText = new TextBlock
+            {
+                Text = group.Name + suffix,
+                Foreground = _primaryText,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Cursor = Cursors.Hand,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            nameText.MouseLeftButtonDown += (_, e) =>
+            {
+                if (e.ClickCount == 2)
+                {
+                    StartInlineRename(titleHost, nameText, group);
+                    e.Handled = true;
+                }
+            };
+            nameText.ContextMenu = BuildGroupContextMenu(group, idx, titleHost, nameText);
+            titleHost.Children.Add(nameText);
+            Grid.SetColumn(titleHost, 1);
+            header.Children.Add(titleHost);
+
+            var addBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["FluentIconButton"],
+                Content = string.IsNullOrWhiteSpace(group.LinkedFolderPath) ? "+" : "↗",
+                Width = 24,
+                Height = 24,
+                FontSize = 13,
+                Foreground = _secondaryText,
+                ToolTip = string.IsNullOrWhiteSpace(group.LinkedFolderPath)
+                    ? "Добавить приложение или папку"
+                    : "Открыть привязанную папку"
+            };
+            addBtn.Click += (_, _) =>
+            {
+                if (!string.IsNullOrWhiteSpace(group.LinkedFolderPath))
+                    LaunchPath(group.LinkedFolderPath);
+                else
+                    OpenAppPickerForGroup(group);
+            };
+            Grid.SetColumn(addBtn, 2);
+            header.Children.Add(addBtn);
+
+            var chevron = new Button
+            {
+                Style = (Style)Application.Current.Resources["FluentIconButton"],
+                Content = group.IsExpanded ? "▾" : "▸",
+                Width = 22,
+                Height = 24,
+                FontSize = 11,
+                Foreground = _secondaryText
+            };
+            chevron.Click += (_, _) =>
+            {
+                group.IsExpanded = !group.IsExpanded;
+                ConfigService.Save(_config);
+                RebuildGroups();
+            };
+            Grid.SetColumn(chevron, 3);
+            header.Children.Add(chevron);
+
+            stack.Children.Add(header);
+
+            if (group.IsExpanded || !string.IsNullOrEmpty(_searchQuery))
+            {
+                Panel itemsPanel = _config.Layout switch
+                {
+                    LayoutTheme.List => new StackPanel(),
+                    _ => new WrapPanel { Orientation = Orientation.Horizontal }
+                };
+
+                if (items.Count == 0)
+                {
+                    itemsPanel.Children.Add(new TextBlock
+                    {
+                        Text = string.IsNullOrWhiteSpace(group.LinkedFolderPath)
+                            ? "Пусто — перетащите сюда или нажмите +"
+                            : "Папка пуста",
+                        FontSize = 10.5,
+                        Foreground = _secondaryText,
+                        Margin = new Thickness(6, 4, 6, 4)
+                    });
+                }
+                else
+                {
+                    foreach (var item in items)
+                    {
+                        itemsPanel.Children.Add(CreateShortcutElement(group, item, isLiveFolderItem: !string.IsNullOrWhiteSpace(group.LinkedFolderPath)));
+                    }
+                }
+
+                stack.Children.Add(itemsPanel);
+            }
+
+            groupCard.Child = stack;
+            GroupsContainer.Children.Add(groupCard);
+        }
+    }
+
+    private void StartInlineRename(Grid host, TextBlock nameText, ShortcutGroup group)
+    {
+        _isDialogOpen = true;
+        nameText.Visibility = Visibility.Collapsed;
+
+        var box = new TextBox
+        {
+            Text = group.Name,
+            FontSize = 12.5,
+            Padding = new Thickness(4, 1, 4, 1),
+            Background = new SolidColorBrush(Color.FromRgb(0x2E, 0x2E, 0x32)),
+            Foreground = Brushes.White,
+            CaretBrush = Brushes.White,
+            BorderBrush = _accentBrush,
+            BorderThickness = new Thickness(1)
+        };
+
+        void Finish(bool save)
+        {
+            if (save && !string.IsNullOrWhiteSpace(box.Text))
+            {
+                group.Name = box.Text.Trim();
+                ConfigService.Save(_config);
+            }
+            host.Children.Remove(box);
+            nameText.Visibility = Visibility.Visible;
+            _isDialogOpen = false;
+            RebuildGroups();
+        }
+
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) Finish(true);
+            else if (e.Key == Key.Escape) Finish(false);
+        };
+        box.LostFocus += (_, _) => Finish(true);
+
+        host.Children.Add(box);
+        box.Focus();
+        box.SelectAll();
+    }
+
+    private void ShowIconPickerPopup(FrameworkElement anchor, ShortcutGroup group)
+    {
+        var popup = new Popup
+        {
+            PlacementTarget = anchor,
+            Placement = PlacementMode.Bottom,
+            StaysOpen = false,
+            AllowsTransparency = true
+        };
+
+        var panel = new WrapPanel { Width = 176, Margin = new Thickness(6) };
+        foreach (var opt in IconPackService.All)
+        {
+            var btn = new Button
+            {
+                Style = (Style)Application.Current.Resources["FluentIconButton"],
+                Width = 36,
+                Height = 36,
+                Margin = new Thickness(4),
+                ToolTip = opt.Label,
+                Background = string.Equals(group.IconKey, opt.Key, StringComparison.OrdinalIgnoreCase)
+                    ? new SolidColorBrush(Color.FromArgb(0x45, _accentColor.R, _accentColor.G, _accentColor.B))
+                    : new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
+                Content = new System.Windows.Shapes.Path
+                {
+                    Data = IconPackService.GetGeometry(opt.Key),
+                    Fill = _accentBrush,
+                    Width = 17,
+                    Height = 17,
+                    Stretch = Stretch.Uniform
+                }
+            };
+            btn.Click += (_, _) =>
+            {
+                group.IconKey = opt.Key;
+                ConfigService.Save(_config);
+                popup.IsOpen = false;
+                RebuildGroups();
+            };
+            panel.Children.Add(btn);
+        }
+
+        popup.Child = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x28, 0x28, 0x2B)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x44, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Child = panel
+        };
+
+        _isDialogOpen = true;
+        popup.Closed += (_, _) => _isDialogOpen = false;
+        popup.IsOpen = true;
+    }
+
+    private FrameworkElement CreateShortcutElement(ShortcutGroup group, ShortcutItem item, bool isLiveFolderItem)
+    {
+        int iconPx = Math.Clamp(_config.IconSize, 16, 64);
+        double availableW = Math.Max(160, _config.PanelWidth - 58);
+        double labelFontSize = Math.Clamp(iconPx * 0.34, 8.5, 11.5);
+
+        var btn = new Button
+        {
+            Style = (Style)Application.Current.Resources["FluentIconButton"],
+            Background = _config.Layout == LayoutTheme.Tiles ? _cardHover : Brushes.Transparent,
+            Padding = new Thickness(4),
+            Margin = new Thickness(2),
+            ToolTip = $"{item.Name}\n{item.TargetPath}"
+        };
+
+        var iconImg = new Image
+        {
+            Source = IconExtractorService.GetIcon(item.TargetPath, item.IsFolder),
+            Width = iconPx,
+            Height = iconPx,
+            Stretch = Stretch.Uniform
+        };
+        RenderOptions.SetBitmapScalingMode(iconImg, BitmapScalingMode.HighQuality);
+
+        switch (_config.Layout)
+        {
+            case LayoutTheme.Compact:
+                btn.Width = iconPx + 12;
+                btn.Height = iconPx + 12;
+                btn.Content = iconImg;
+                break;
+
+            case LayoutTheme.List:
+                btn.HorizontalContentAlignment = HorizontalAlignment.Left;
+                btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                btn.MinHeight = iconPx + 10;
+                var row = new StackPanel { Orientation = Orientation.Horizontal };
+                row.Children.Add(iconImg);
+                row.Children.Add(new TextBlock
+                {
+                    Text = item.Name,
+                    Foreground = _primaryText,
+                    FontSize = Math.Clamp(iconPx * 0.38, 10, 13.5),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(8, 0, 4, 0),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                btn.Content = row;
+                break;
+
+            case LayoutTheme.Tiles:
+                double minTileW = Math.Max(66, iconPx * 1.45 + 34);
+                int tileCols = Math.Max(2, (int)Math.Floor(availableW / minTileW));
+                double tileW = Math.Floor((availableW - tileCols * 4) / tileCols);
+                double tileH = Math.Max(46, iconPx + 26 + labelFontSize);
+                btn.Width = tileW;
+                btn.Height = tileH;
+                var tileStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                tileStack.Children.Add(iconImg);
+                tileStack.Children.Add(new TextBlock
+                {
+                    Text = item.Name,
+                    Foreground = _primaryText,
+                    FontSize = labelFontSize,
+                    TextAlignment = TextAlignment.Center,
+                    Margin = new Thickness(0, 3, 0, 0),
+                    MaxWidth = Math.Max(36, tileW - 10),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                btn.Content = tileStack;
+                break;
+
+            default: // Grid
+                double minCellW = Math.Max(50, iconPx + 26);
+                int gridCols = Math.Max(2, (int)Math.Floor(availableW / minCellW));
+                double cellW = Math.Floor((availableW - gridCols * 4) / gridCols);
+                double cellH = Math.Max(42, iconPx + 20 + labelFontSize);
+                btn.Width = cellW;
+                btn.Height = cellH;
+                var gridStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                gridStack.Children.Add(iconImg);
+                gridStack.Children.Add(new TextBlock
+                {
+                    Text = item.Name,
+                    Foreground = _primaryText,
+                    FontSize = labelFontSize,
+                    TextAlignment = TextAlignment.Center,
+                    Margin = new Thickness(0, 3, 0, 0),
+                    MaxWidth = Math.Max(32, cellW - 8),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                btn.Content = gridStack;
+                break;
+        }
+
+        btn.MouseEnter += (_, _) => btn.Background = _cardHover;
+        btn.MouseLeave += (_, _) => btn.Background = _config.Layout == LayoutTheme.Tiles ? _cardHover : Brushes.Transparent;
+        btn.Click += (_, _) => LaunchPath(item.TargetPath, item.Arguments);
+
+        var ctx = new ContextMenu();
+        var openItem = new MenuItem { Header = "Открыть" };
+        openItem.Click += (_, _) => LaunchPath(item.TargetPath, item.Arguments);
+        ctx.Items.Add(openItem);
+
+        var revealItem = new MenuItem { Header = "Показать в проводнике" };
+        revealItem.Click += (_, _) => RevealInExplorer(item.TargetPath);
+        ctx.Items.Add(revealItem);
+
+        if (!isLiveFolderItem)
+        {
+            if (_config.Groups.Count > 1)
+            {
+                var moveMenu = new MenuItem { Header = "Переместить в группу" };
+                foreach (var target in _config.Groups.Where(g => g != group && string.IsNullOrWhiteSpace(g.LinkedFolderPath)))
+                {
+                    var mi = new MenuItem { Header = target.Name };
+                    mi.Click += (_, _) =>
+                    {
+                        group.Items.Remove(item);
+                        target.Items.Add(item);
+                        ConfigService.Save(_config);
+                        RebuildGroups();
+                    };
+                    moveMenu.Items.Add(mi);
+                }
+                if (moveMenu.Items.Count > 0)
+                    ctx.Items.Add(moveMenu);
+            }
+
+            ctx.Items.Add(new Separator());
+            var removeItem = new MenuItem { Header = "Удалить из группы" };
+            removeItem.Click += (_, _) =>
+            {
+                group.Items.Remove(item);
+                ConfigService.Save(_config);
+                RebuildGroups();
+            };
+            ctx.Items.Add(removeItem);
+        }
+
+        ctx.Opened += (_, _) => _isDialogOpen = true;
+        ctx.Closed += (_, _) => _isDialogOpen = false;
+        btn.ContextMenu = ctx;
+
+        return btn;
+    }
+
+    private ContextMenu BuildGroupContextMenu(ShortcutGroup group, int index, Grid titleHost, TextBlock nameText)
+    {
+        var menu = new ContextMenu();
+
+        var renameItem = new MenuItem { Header = "Переименовать" };
+        renameItem.Click += (_, _) => StartInlineRename(titleHost, nameText, group);
+        menu.Items.Add(renameItem);
+
+        if (string.IsNullOrWhiteSpace(group.LinkedFolderPath))
+        {
+            var addItem = new MenuItem { Header = "Добавить приложение / папку..." };
+            addItem.Click += (_, _) => OpenAppPickerForGroup(group);
+            menu.Items.Add(addItem);
+
+            var linkItem = new MenuItem { Header = "Привязать папку (live-синхронизация)..." };
+            linkItem.Click += (_, _) =>
+            {
+                _isDialogOpen = true;
+                try
+                {
+                    var dlg = new OpenFolderDialog { Title = "Выберите папку для live-синхронизации" };
+                    if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
+                    {
+                        group.LinkedFolderPath = dlg.FolderName;
+                        group.Name = Path.GetFileName(dlg.FolderName.TrimEnd('\\'));
+                        ConfigService.Save(_config);
+                        RebuildWatchers();
+                        RebuildGroups();
+                    }
+                }
+                finally { _isDialogOpen = false; }
+            };
+            menu.Items.Add(linkItem);
+        }
+        else
+        {
+            var unlinkItem = new MenuItem { Header = "Отвязать папку" };
+            unlinkItem.Click += (_, _) =>
+            {
+                group.LinkedFolderPath = null;
+                ConfigService.Save(_config);
+                RebuildWatchers();
+                RebuildGroups();
+            };
+            menu.Items.Add(unlinkItem);
+        }
+
+        if (index > 0)
+        {
+            var upItem = new MenuItem { Header = "Переместить вверх ▲" };
+            upItem.Click += (_, _) =>
+            {
+                (_config.Groups[index - 1], _config.Groups[index]) = (_config.Groups[index], _config.Groups[index - 1]);
+                ConfigService.Save(_config);
+                RebuildGroups();
+            };
+            menu.Items.Add(upItem);
+        }
+
+        if (index < _config.Groups.Count - 1)
+        {
+            var downItem = new MenuItem { Header = "Переместить вниз ▼" };
+            downItem.Click += (_, _) =>
+            {
+                (_config.Groups[index + 1], _config.Groups[index]) = (_config.Groups[index], _config.Groups[index + 1]);
+                ConfigService.Save(_config);
+                RebuildGroups();
+            };
+            menu.Items.Add(downItem);
+        }
+
+        menu.Items.Add(new Separator());
+        var deleteItem = new MenuItem { Header = "Удалить группу" };
+        deleteItem.Click += (_, _) =>
+        {
+            _config.Groups.Remove(group);
+            ConfigService.Save(_config);
+            RebuildWatchers();
+            RebuildGroups();
+        };
+        menu.Items.Add(deleteItem);
+
+        menu.Opened += (_, _) => _isDialogOpen = true;
+        menu.Closed += (_, _) => _isDialogOpen = false;
+        return menu;
+    }
+
+    private void OpenAppPickerForGroup(ShortcutGroup group)
+    {
+        _isDialogOpen = true;
+        try
+        {
+            var picker = new AppPickerWindow();
+            if (picker.ShowDialog() == true)
+            {
+                foreach (var item in picker.SelectedItems)
+                {
+                    if (!group.Items.Exists(x => string.Equals(x.TargetPath, item.TargetPath, StringComparison.OrdinalIgnoreCase)))
+                        group.Items.Add(item);
+                }
+                group.IsExpanded = true;
+                ConfigService.Save(_config);
+                RebuildGroups();
+            }
+        }
+        finally { _isDialogOpen = false; }
+    }
+
+    private void LaunchPath(string path, string arguments = "")
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = path,
+                Arguments = arguments ?? string.Empty,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Не удалось открыть:\n{ex.Message}", "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void RevealInExplorer(string path)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{path}\"",
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    private void AddGroup_Click(object sender, RoutedEventArgs e)
+    {
+        int num = _config.Groups.Count + 1;
+        _config.Groups.Add(new ShortcutGroup
+        {
+            Name = $"Группа {num}",
+            IconKey = "folder",
+            IsExpanded = true
+        });
+        ConfigService.Save(_config);
+        RebuildGroups();
+    }
+
+    private void Settings_Click(object sender, RoutedEventArgs e) => _openSettings();
+
+    private void Hide_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_isSettingsPreviewActive)
+            HidePanel();
+    }
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void Window_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
+
+        var target = _config.Groups.FirstOrDefault(g => string.IsNullOrWhiteSpace(g.LinkedFolderPath));
+        if (target is null)
+        {
+            target = new ShortcutGroup { Name = "Общее", IconKey = "folder", IsExpanded = true };
+            _config.Groups.Add(target);
+        }
+
+        AddDroppedPaths(target, paths);
+        e.Handled = true;
+    }
+
+    private void GroupCard_DragOver(object sender, DragEventArgs e)
+    {
+        if (sender is Border border && border.Tag is ShortcutGroup g && string.IsNullOrWhiteSpace(g.LinkedFolderPath))
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None;
+        else
+            e.Effects = DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void GroupCard_Drop(object sender, DragEventArgs e)
+    {
+        if (sender is not Border border || border.Tag is not ShortcutGroup group) return;
+        if (!string.IsNullOrWhiteSpace(group.LinkedFolderPath)) return;
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
+
+        AddDroppedPaths(group, paths);
+        e.Handled = true;
+    }
+
+    private void AddDroppedPaths(ShortcutGroup group, string[] paths)
+    {
+        foreach (string path in paths)
+        {
+            bool isDir = Directory.Exists(path);
+            if (!isDir && !File.Exists(path)) continue;
+
+            string name = isDir ? Path.GetFileName(path.TrimEnd('\\')) : Path.GetFileNameWithoutExtension(path);
+            if (string.IsNullOrWhiteSpace(name)) name = path;
+
+            if (!group.Items.Exists(x => string.Equals(x.TargetPath, path, StringComparison.OrdinalIgnoreCase)))
+            {
+                group.Items.Add(new ShortcutItem
+                {
+                    Name = name,
+                    TargetPath = path,
+                    IsFolder = isDir,
+                    IconKey = isDir ? "folder" : "default"
+                });
+            }
+        }
+
+        group.IsExpanded = true;
+        ConfigService.Save(_config);
+        RebuildGroups();
+    }
+
+    public void ShutdownCleanly()
+    {
+        _hideTimer.Stop();
+        _watcherDebounceTimer.Stop();
+        DisposeWatchers();
+        _allowClose = true;
+        Close();
+    }
+}

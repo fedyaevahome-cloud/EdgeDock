@@ -1,0 +1,4 @@
+C:\Users\fedya\Downloads\EdgeDock-Win11-v2.6.1\EdgeDock\publish\EdgeDock.exe
+C:\Users\fedya\Downloads\EdgeDock-Win11-v2.6.1\EdgeDock\publish\EdgeDock.dll
+C:\Users\fedya\Downloads\EdgeDock-Win11-v2.6.1\EdgeDock\publish\EdgeDock.deps.json
+C:\Users\fedya\Downloads\EdgeDock-Win11-v2.6.1\EdgeDock\publish\EdgeDock.runtimeconfig.json

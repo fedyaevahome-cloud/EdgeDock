@@ -1,0 +1,161 @@
+<Window x:Class="EdgeDock.Views.DockPanelWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Icon="pack://application:,,,/Assets/EdgeDock.ico"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        AllowDrop="True"
+        DragOver="Window_DragOver"
+        Drop="Window_Drop"
+        MouseEnter="Window_MouseEnter"
+        MouseLeave="Window_MouseLeave"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <WindowChrome.WindowChrome>
+        <WindowChrome GlassFrameThickness="-1" CornerRadius="12" CaptionHeight="0" ResizeBorderThickness="0"/>
+    </WindowChrome.WindowChrome>
+    <Border x:Name="RootBorder"
+            Margin="0"
+            CornerRadius="12"
+            BorderThickness="1"
+            BorderBrush="#32FFFFFF"
+            Background="#D9202020"
+            RenderTransformOrigin="0.5,0.5">
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="SlideTransform" X="0"/>
+        </Border.RenderTransform>
+        <Grid Margin="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Верхняя панель: иконка панели (выбор темы расположения) + действия -->
+            <Grid Grid.Row="0" Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Button x:Name="PanelIconButton"
+                        Style="{StaticResource FluentIconButton}"
+                        ToolTip="Нажмите, чтобы выбрать тему расположения приложений"
+                        Width="34" Height="34"
+                        Background="#1FFFFFFF"
+                        BorderBrush="#2CFFFFFF"
+                        BorderThickness="1"
+                        Click="PanelIconButton_Click">
+                    <Path x:Name="PanelLogoPath"
+                          Data="M3,3 L10,3 L10,10 L3,10 Z M14,3 L21,3 L21,10 L14,10 Z M3,14 L10,14 L10,21 L3,21 Z M14,14 L21,14 L21,21 L14,21 Z"
+                          Fill="#60CDFF"
+                          Width="15" Height="15"
+                          Stretch="Uniform"/>
+                </Button>
+
+                <TextBlock Grid.Column="1"
+                           x:Name="TitleText"
+                           Text="EdgeDock"
+                           FontSize="15"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center"
+                           Margin="10,0,0,0"
+                           Foreground="#FFFFFF"/>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button x:Name="PinBtn"
+                            Style="{StaticResource FluentIconButton}"
+                            ToolTip="Закрепить / открепить панель"
+                            Content="📌"
+                            Width="28" Height="28"
+                            Margin="0,0,3,0"
+                            FontSize="12"
+                            Background="#1AFFFFFF"
+                            Click="Pin_Click"/>
+                    <Button x:Name="AddGroupBtn"
+                            Style="{StaticResource FluentIconButton}"
+                            ToolTip="Создать новую группу / папку"
+                            Content="+"
+                            Width="28" Height="28"
+                            Margin="0,0,3,0"
+                            FontSize="15"
+                            FontWeight="SemiBold"
+                            Background="#1AFFFFFF"
+                            Click="AddGroup_Click"/>
+                    <Button x:Name="SettingsBtn"
+                            Style="{StaticResource FluentIconButton}"
+                            ToolTip="Настройки"
+                            Content="⚙"
+                            Width="28" Height="28"
+                            Margin="0,0,3,0"
+                            FontSize="13"
+                            Background="#1AFFFFFF"
+                            Click="Settings_Click"/>
+                    <Button x:Name="HideBtn"
+                            Style="{StaticResource FluentIconButton}"
+                            ToolTip="Скрыть панель (Esc)"
+                            Content="✕"
+                            Width="28" Height="28"
+                            FontSize="11"
+                            Background="#1AFFFFFF"
+                            Click="Hide_Click"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- Быстрый поиск -->
+            <Border x:Name="SearchBorder"
+                    Grid.Row="1"
+                    Background="#1BFFFFFF"
+                    BorderBrush="#24FFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Margin="0,0,0,10"
+                    Padding="8,4">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="🔍" FontSize="11" Opacity="0.7" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <TextBox x:Name="SearchBox"
+                             Grid.Column="1"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Foreground="#FFFFFF"
+                             CaretBrush="#FFFFFF"
+                             FontSize="12"
+                             VerticalContentAlignment="Center"
+                             TextChanged="SearchBox_TextChanged"/>
+                    <TextBlock x:Name="SearchPlaceholder"
+                               Grid.Column="1"
+                               Text="Поиск приложений и папок..."
+                               FontSize="11.5"
+                               Foreground="#80FFFFFF"
+                               VerticalAlignment="Center"
+                               IsHitTestVisible="False"/>
+                </Grid>
+            </Border>
+
+            <!-- Группы и ярлыки -->
+            <ScrollViewer Grid.Row="2"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="GroupsContainer"/>
+            </ScrollViewer>
+
+            <!-- Подсказка внизу -->
+            <TextBlock Grid.Row="3"
+                       x:Name="FooterHint"
+                       Text="Перетащите файл, ярлык или папку • Ctrl+Alt+D"
+                       FontSize="10"
+                       HorizontalAlignment="Center"
+                       Foreground="#88FFFFFF"
+                       Margin="0,8,0,0"/>
+        </Grid>
+    </Border>
+</Window>
