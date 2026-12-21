@@ -1,0 +1,12 @@
+# Конфигурация кнопки Sponsor в репозитории GitHub.
+# Раскомментируйте нужные сервисы и замените значения на ваши.
+
+ github: [fedyaevahome-cloud]
+# ko_fi: ваш-ник
+# buy_me_a_coffee: ваш-ник
+# patreon: ваш-ник
+
+custom:
+  
+  
+   - "https://www.donationalerts.com/r/fedyaevas"
