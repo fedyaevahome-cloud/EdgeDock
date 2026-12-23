@@ -39,7 +39,9 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <!-- Верхняя панель: иконка панели (выбор темы расположения) + действия -->
@@ -137,7 +139,8 @@
                              CaretBrush="#FFFFFF"
                              FontSize="12"
                              VerticalContentAlignment="Center"
-                             TextChanged="SearchBox_TextChanged"/>
+                             TextChanged="SearchBox_TextChanged"
+                             PreviewKeyDown="SearchBox_PreviewKeyDown"/>
                     <TextBlock x:Name="SearchPlaceholder"
                                Grid.Column="1"
                                Text="Поиск приложений и папок..."
@@ -226,12 +229,38 @@
                 </Border>
             </Grid>
 
-            <!-- Группы и ярлыки -->
+            <!-- Профили (Основной / Dev / Gaming) -->
             <ScrollViewer Grid.Row="3"
+                          HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollBarVisibility="Disabled"
+                          Margin="0,0,0,8">
+                <StackPanel x:Name="ProfilesBar" Orientation="Horizontal"/>
+            </ScrollViewer>
+
+            <!-- Группы, Spotlight-результаты и ярлыки -->
+            <ScrollViewer Grid.Row="4"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="GroupsContainer"/>
+                <StackPanel>
+                    <StackPanel x:Name="SpotlightContainer"/>
+                    <StackPanel x:Name="GroupsContainer"/>
+                </StackPanel>
             </ScrollViewer>
+
+            <!-- Мини-статус бар (CPU / RAM) -->
+            <Border x:Name="StatusBarBorder"
+                    Grid.Row="5"
+                    Margin="0,8,0,0"
+                    Padding="10,5"
+                    CornerRadius="8"
+                    Background="#18FFFFFF"
+                    BorderBrush="#1EFFFFFF"
+                    BorderThickness="1">
+                <Grid>
+                    <TextBlock x:Name="StatusCpuText" Text="CPU: --%" FontSize="11" Foreground="#C8FFFFFF" HorizontalAlignment="Left"/>
+                    <TextBlock x:Name="StatusRamText" Text="RAM: --%" FontSize="11" Foreground="#C8FFFFFF" HorizontalAlignment="Right"/>
+                </Grid>
+            </Border>
 
 
         </Grid>

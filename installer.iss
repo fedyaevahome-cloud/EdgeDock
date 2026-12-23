@@ -1,6 +1,6 @@
 ; Inno Setup Script for EdgeDock (Windows 11)
 #define MyAppName "EdgeDock"
-#define MyAppVersion "3.2.3"
+#define MyAppVersion "3.4.1"
 #define MyAppPublisher "Fedyaevas.com"
 #define MyAppURL "https://github.com/fedyaevahome-cloud/EdgeDock"
 #define MyAppExeName "EdgeDock.exe"

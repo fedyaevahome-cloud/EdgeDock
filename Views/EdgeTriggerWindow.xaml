@@ -14,11 +14,11 @@
         MouseEnter="Window_MouseEnter">
     <Grid>
         <Border x:Name="PillIndicator"
-                Width="3"
-                Height="88"
+                Width="4"
+                Margin="0,2"
                 CornerRadius="2"
-                Background="#9960CDFF"
-                VerticalAlignment="Center"
+                Background="#B860CDFF"
+                VerticalAlignment="Stretch"
                 HorizontalAlignment="Right"
                 IsHitTestVisible="False"/>
     </Grid>

@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -444,5 +446,216 @@ public static class Win11Interop
     {
         try { return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0; }
         catch { return false; }
+    }
+
+    /// <summary>
+    /// Возвращает контрастный цвет текста (тёмный или белый) для заданного фонового цвета.
+    /// </summary>
+    public static Color GetContrastTextColor(Color bg)
+    {
+        double luminance = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255.0;
+        return luminance > 0.56 ? Color.FromRgb(0x11, 0x11, 0x13) : Colors.White;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct SHQUERYRBINFO
+    {
+        public int cbSize;
+        public long i64Size;
+        public long i64NumItems;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHQueryRecycleBin(string? pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
+
+    /// <summary>
+    /// Возвращает количество элементов в корзине Windows.
+    /// </summary>
+    public static long GetRecycleBinItemCount()
+    {
+        try
+        {
+            var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
+            if (SHQueryRecycleBin(null, ref info) == 0)
+                return Math.Max(0, info.i64NumItems);
+        }
+        catch { }
+        return 0;
+    }
+
+    public sealed class MonitorInfoDto
+    {
+        public string DeviceName { get; init; } = string.Empty;
+        public string FriendlyName { get; init; } = string.Empty;
+        public bool IsPrimary { get; init; }
+        public Rect WorkAreaDip { get; init; }
+    }
+
+    private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MONITORINFOEX
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string szDevice;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr hMonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    private const uint MONITORINFOF_PRIMARY = 1;
+
+    /// <summary>
+    /// Возвращает список всех подключённых мониторов с рабочей областью в логических единицах WPF (DIP).
+    /// </summary>
+    public static List<MonitorInfoDto> GetAllMonitors()
+    {
+        var list = new List<MonitorInfoDto>();
+        try
+        {
+            int idx = 1;
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr _, ref RECT _, IntPtr _) =>
+            {
+                var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+                if (GetMonitorInfo(hMon, ref mi))
+                {
+                    double scaleX = 1.0, scaleY = 1.0;
+                    try
+                    {
+                        if (GetDpiForMonitor(hMon, 0, out uint dx, out uint dy) == 0 && dx > 0 && dy > 0)
+                        {
+                            scaleX = dx / 96.0;
+                            scaleY = dy / 96.0;
+                        }
+                    }
+                    catch { }
+
+                    bool isPrimary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+                    var rect = new Rect(
+                        mi.rcWork.Left / scaleX,
+                        mi.rcWork.Top / scaleY,
+                        Math.Max(200, (mi.rcWork.Right - mi.rcWork.Left) / scaleX),
+                        Math.Max(200, (mi.rcWork.Bottom - mi.rcWork.Top) / scaleY));
+
+                    string label = isPrimary
+                        ? $"Монитор {idx} (Основной)"
+                        : $"Монитор {idx}";
+
+                    list.Add(new MonitorInfoDto
+                    {
+                        DeviceName = mi.szDevice,
+                        FriendlyName = label,
+                        IsPrimary = isPrimary,
+                        WorkAreaDip = rect
+                    });
+                    idx++;
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch { }
+
+        if (list.Count == 0)
+        {
+            list.Add(new MonitorInfoDto
+            {
+                DeviceName = string.Empty,
+                FriendlyName = "Основной монитор",
+                IsPrimary = true,
+                WorkAreaDip = SystemParameters.WorkArea
+            });
+        }
+        return list;
+    }
+
+    public static Rect GetMonitorWorkArea(string? deviceName)
+    {
+        var monitors = GetAllMonitors();
+        if (!string.IsNullOrWhiteSpace(deviceName))
+        {
+            var found = monitors.FirstOrDefault(m =>
+                string.Equals(m.DeviceName, deviceName, StringComparison.OrdinalIgnoreCase));
+            if (found is not null) return found.WorkAreaDip;
+        }
+        return monitors.FirstOrDefault(m => m.IsPrimary)?.WorkAreaDip ?? SystemParameters.WorkArea;
+    }
+
+    // ---- Лёгкий мониторинг CPU и RAM (Win32 без WMI) ----
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FILETIME
+    {
+        public uint dwLowDateTime;
+        public uint dwHighDateTime;
+        public ulong ToUInt64() => ((ulong)dwHighDateTime << 32) | dwLowDateTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MEMORYSTATUSEX
+    {
+        public uint dwLength;
+        public uint dwMemoryLoad;
+        public ulong ullTotalPhys;
+        public ulong ullAvailPhys;
+        public ulong ullTotalPageFile;
+        public ulong ullAvailPageFile;
+        public ulong ullTotalVirtual;
+        public ulong ullAvailVirtual;
+        public ulong ullAvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetSystemTimes(out FILETIME idleTime, out FILETIME kernelTime, out FILETIME userTime);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+    private static ulong _prevIdle, _prevKernel, _prevUser;
+    private static bool _hasPrevCpu;
+
+    public static (int CpuPercent, int RamPercent) GetSystemCpuAndRamUsage()
+    {
+        int cpu = 0;
+        int ram = 0;
+        try
+        {
+            if (GetSystemTimes(out var idle, out var kernel, out var user))
+            {
+                ulong curIdle = idle.ToUInt64();
+                ulong curKernel = kernel.ToUInt64();
+                ulong curUser = user.ToUInt64();
+                if (_hasPrevCpu)
+                {
+                    ulong idleDiff = curIdle - _prevIdle;
+                    ulong totalDiff = (curKernel - _prevKernel) + (curUser - _prevUser);
+                    if (totalDiff > 0)
+                        cpu = (int)Math.Clamp(Math.Round((totalDiff - idleDiff) * 100.0 / totalDiff), 0, 100);
+                }
+                _prevIdle = curIdle;
+                _prevKernel = curKernel;
+                _prevUser = curUser;
+                _hasPrevCpu = true;
+            }
+        }
+        catch { }
+
+        try
+        {
+            var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+            if (GlobalMemoryStatusEx(ref mem))
+                ram = (int)Math.Clamp(mem.dwMemoryLoad, 0, 100);
+        }
+        catch { }
+
+        return (cpu, ram);
     }
 }

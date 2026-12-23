@@ -9,12 +9,67 @@
         Icon="pack://application:,,,/Assets/EdgeDock.ico"
         Title="Настройки EdgeDock"
         Width="460"
-        Height="720"
+        Height="595"
+        MinWidth="420"
+        MinHeight="500"
         WindowStartupLocation="CenterScreen"
         Background="#202020"
         Foreground="#FFFFFF"
         ResizeMode="CanResize">
     <Window.Resources>
+        <!-- Тёмный Windows 11 Fluent стиль для вкладок -->
+        <Style x:Key="FluentTabItem" TargetType="TabItem">
+            <Setter Property="Foreground" Value="#B0B0B8"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="tabBorder"
+                                Background="Transparent"
+                                CornerRadius="7"
+                                Padding="{TemplateBinding Padding}"
+                                Margin="0,0,4,0">
+                            <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="tabBorder" Property="Background" Value="#2D2D32"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="tabBorder" Property="Background" Value="#36363D"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="FluentTabControl" TargetType="TabControl">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Border Grid.Row="0" Background="#28282C" CornerRadius="9" Padding="4" Margin="0,0,0,12">
+                                <TabPanel IsItemsHost="True"/>
+                            </Border>
+                            <ContentPresenter Grid.Row="1" ContentSource="SelectedContent"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Тёмный Windows 11 Fluent стиль для ComboBox -->
         <Style x:Key="FluentComboBoxItem" TargetType="ComboBoxItem">
             <Setter Property="Foreground" Value="#FFFFFF"/>
@@ -128,223 +183,287 @@
         </Style>
     </Window.Resources>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="20">
-            <TextBlock Text="Настройки панели" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4"/>
-            <TextBlock Text="Все изменения применяются и сохраняются автоматически" FontSize="11.5" Foreground="#A0A0A8" Margin="0,0,0,14"/>
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
 
-            <!-- Сторона и поведение -->
-            <Border Background="#2A2A2D" CornerRadius="10" Padding="14" Margin="0,0,0,12">
-                <StackPanel>
-                    <TextBlock Text="Расположение панели" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                        <RadioButton x:Name="EdgeLeftRadio" Content="Слева" Foreground="#FFFFFF" Margin="0,0,24,0" GroupName="Edge" Checked="LiveControl_Changed"/>
-                        <RadioButton x:Name="EdgeRightRadio" Content="Справа" Foreground="#FFFFFF" GroupName="Edge" Checked="LiveControl_Changed"/>
-                    </StackPanel>
-
-                    <TextBlock Text="Тема расположения ярлыков" FontSize="13" FontWeight="SemiBold" Margin="0,4,0,6"/>
-                    <ComboBox x:Name="LayoutCombo"
-                              Style="{StaticResource FluentComboBox}"
-                              SelectedIndex="0"
-                              SelectionChanged="LiveControl_Changed">
-                        <ComboBoxItem Content="Сетка" Tag="Grid"/>
-                        <ComboBoxItem Content="Список" Tag="List"/>
-                        <ComboBoxItem Content="Компактный (только иконки)" Tag="Compact"/>
-                        <ComboBoxItem Content="Плитки Windows 11" Tag="Tiles"/>
-                    </ComboBox>
-                </StackPanel>
-            </Border>
-
-            <!-- Цвет панели и акцент -->
-            <Border Background="#2A2A2D" CornerRadius="10" Padding="14" Margin="0,0,0,12">
-                <StackPanel>
-                    <TextBlock Text="Цвет панели" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
-                    <RadioButton x:Name="TaskbarColorRadio"
-                                 Content="Как нижняя панель задач Windows"
-                                 Foreground="#FFFFFF"
-                                 Margin="0,0,0,6"
-                                 GroupName="ColorMode"
-                                 Checked="ColorMode_Changed"/>
-                    <RadioButton x:Name="CustomColorRadio"
-                                 Content="Пользовательский цвет"
-                                 Foreground="#FFFFFF"
-                                 Margin="0,0,0,8"
-                                 GroupName="ColorMode"
-                                 Checked="ColorMode_Changed"/>
-
-                    <StackPanel x:Name="CustomColorPanel" Margin="20,0,0,12">
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <Button Width="26" Height="26" Margin="0,0,6,0" Background="#202020" BorderBrush="#666" Tag="#202020" Click="ColorPreset_Click"/>
-                            <Button Width="26" Height="26" Margin="0,0,6,0" Background="#1B2A4A" BorderBrush="#666" Tag="#1B2A4A" Click="ColorPreset_Click"/>
-                            <Button Width="26" Height="26" Margin="0,0,6,0" Background="#1F3B3A" BorderBrush="#666" Tag="#1F3B3A" Click="ColorPreset_Click"/>
-                            <Button Width="26" Height="26" Margin="0,0,6,0" Background="#3B203B" BorderBrush="#666" Tag="#3B203B" Click="ColorPreset_Click"/>
-                            <Button Width="26" Height="26" Margin="0,0,6,0" Background="#F3F3F5" BorderBrush="#999" Tag="#F3F3F5" Click="ColorPreset_Click"/>
-                        </StackPanel>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="120"/>
-                                <ColumnDefinition Width="32"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="HEX:" VerticalAlignment="Center" Foreground="#B8B8BE" Margin="0,0,8,0"/>
-                            <TextBox x:Name="HexColorBox"
-                                     Grid.Column="1"
-                                     Height="28"
-                                     Padding="6,3"
-                                     Background="#1E1E20"
-                                     Foreground="#FFFFFF"
-                                     BorderBrush="#4A4A50"
-                                     TextChanged="HexColorBox_TextChanged"/>
-                            <Border x:Name="ColorPreviewBox"
-                                    Grid.Column="2"
-                                    Width="26"
-                                    Height="26"
-                                    Margin="6,0,0,0"
-                                    CornerRadius="5"
-                                    BorderBrush="#666"
-                                    BorderThickness="1"/>
-                        </Grid>
-                    </StackPanel>
-
-                    <TextBlock Text="Акцентный цвет (иконки, индикатор края)" FontSize="12.5" FontWeight="SemiBold" Margin="0,2,0,6"/>
-                    <StackPanel Orientation="Horizontal">
-                        <Button Width="24" Height="24" Margin="0,0,6,0" Background="#60CDFF" BorderBrush="#888" Tag="#60CDFF" Click="AccentPreset_Click"/>
-                        <Button Width="24" Height="24" Margin="0,0,6,0" Background="#9B8BFF" BorderBrush="#888" Tag="#9B8BFF" Click="AccentPreset_Click"/>
-                        <Button Width="24" Height="24" Margin="0,0,6,0" Background="#5BE49B" BorderBrush="#888" Tag="#5BE49B" Click="AccentPreset_Click"/>
-                        <Button Width="24" Height="24" Margin="0,0,6,0" Background="#FFB84D" BorderBrush="#888" Tag="#FFB84D" Click="AccentPreset_Click"/>
-                        <Button Width="24" Height="24" Margin="0,0,6,0" Background="#FF6B8A" BorderBrush="#888" Tag="#FF6B8A" Click="AccentPreset_Click"/>
-                        <TextBox x:Name="AccentHexBox"
-                                 Width="96"
-                                 Height="26"
-                                 Margin="8,0,0,0"
-                                 Padding="6,2"
-                                 Background="#1E1E20"
-                                 Foreground="#FFFFFF"
-                                 BorderBrush="#4A4A50"
-                                 TextChanged="AccentHexBox_TextChanged"/>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-
-            <!-- Прозрачность, размер иконок, ширина, время сворачивания -->
-            <Border Background="#2A2A2D" CornerRadius="10" Padding="14" Margin="0,0,0,12">
-                <StackPanel>
-                    <TextBlock Text="Эффект стекла" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                    <ComboBox x:Name="GlassStyleCombo"
-                              Style="{StaticResource FluentComboBox}"
-                              SelectedIndex="0"
-                              Margin="0,0,0,12"
-                              SelectionChanged="LiveControl_Changed">
-                        <ComboBoxItem Content="Матовое стекло (Frosted Blur)" Tag="FrostedBlur"/>
-                        <ComboBoxItem Content="Акрил Windows 11 (Acrylic)" Tag="Acrylic"/>
-                        <ComboBoxItem Content="Mica Windows 11" Tag="Mica"/>
-                        <ComboBoxItem Content="Простая прозрачность" Tag="SimpleAlpha"/>
-                    </ComboBox>
-
-                    <DockPanel Margin="0,0,0,4">
-                        <TextBlock Text="Прозрачность панели" FontSize="13" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="OpacityValueText" Text="14%" DockPanel.Dock="Right" Foreground="#60CDFF" HorizontalAlignment="Right"/>
-                    </DockPanel>
-                    <Slider x:Name="OpacitySlider" Minimum="0" Maximum="80" TickFrequency="2" IsSnapToTickEnabled="True" Value="14" ValueChanged="OpacitySlider_ValueChanged" Margin="0,0,0,10"/>
-
-                    <TextBlock Text="Размер иконок" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                    <UniformGrid Columns="4" Margin="0,0,0,12">
-                        <Button x:Name="IconSmallBtn" Content="Малые" Tag="24" Height="30" Margin="0,0,4,0" Cursor="Hand" Foreground="#FFFFFF" Background="#36363C" BorderThickness="0" Click="IconPreset_Click"/>
-                        <Button x:Name="IconMediumBtn" Content="Средние" Tag="32" Height="30" Margin="2,0,2,0" Cursor="Hand" Foreground="#FFFFFF" Background="#36363C" BorderThickness="0" Click="IconPreset_Click"/>
-                        <Button x:Name="IconLargeBtn" Content="Крупные" Tag="40" Height="30" Margin="2,0,2,0" Cursor="Hand" Foreground="#FFFFFF" Background="#36363C" BorderThickness="0" Click="IconPreset_Click"/>
-                        <Button x:Name="IconXLargeBtn" Content="Оч. крупные" Tag="48" Height="30" Margin="4,0,0,0" Cursor="Hand" Foreground="#FFFFFF" Background="#36363C" BorderThickness="0" Click="IconPreset_Click"/>
-                    </UniformGrid>
-
-                    <DockPanel Margin="0,0,0,4">
-                        <TextBlock Text="Ширина панели" FontSize="13" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="WidthValueText" Text="330 px" DockPanel.Dock="Right" Foreground="#60CDFF" HorizontalAlignment="Right"/>
-                    </DockPanel>
-                    <Slider x:Name="WidthSlider" Minimum="260" Maximum="480" TickFrequency="10" IsSnapToTickEnabled="True" Value="330" ValueChanged="WidthSlider_ValueChanged" Margin="0,0,0,10"/>
-
-                    <DockPanel Margin="0,0,0,4">
-                        <TextBlock Text="Время сворачивания панели" FontSize="13" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="HideDelayText" Text="450 мс" DockPanel.Dock="Right" Foreground="#60CDFF" HorizontalAlignment="Right"/>
-                    </DockPanel>
-                    <Slider x:Name="HideDelaySlider" Minimum="100" Maximum="3000" TickFrequency="50" IsSnapToTickEnabled="True" Value="450" ValueChanged="HideDelaySlider_ValueChanged"/>
-                </StackPanel>
-            </Border>
-
-            <!-- Удобство и система -->
-            <Border Background="#2A2A2D" CornerRadius="10" Padding="14" Margin="0,0,0,12">
-                <StackPanel>
-                    <CheckBox x:Name="AutoStartCheck" Content="Запускать вместе с Windows" Foreground="#FFFFFF" FontSize="13" Margin="0,0,0,8" Checked="LiveControl_Changed" Unchecked="LiveControl_Changed"/>
-                    <CheckBox x:Name="EdgeIndicatorCheck" Content="Показывать полоску-подсказку у края экрана" Foreground="#FFFFFF" FontSize="13" Margin="0,0,0,8" Checked="LiveControl_Changed" Unchecked="LiveControl_Changed"/>
-                    <CheckBox x:Name="SearchBarCheck" Content="Показывать строку быстрого поиска в панели" Foreground="#FFFFFF" FontSize="13" Margin="0,0,0,8" Checked="LiveControl_Changed" Unchecked="LiveControl_Changed"/>
-                    <CheckBox x:Name="HotkeyCheck" Content="Открывать / скрывать панель по Ctrl + Alt + D" Foreground="#FFFFFF" FontSize="13" Checked="LiveControl_Changed" Unchecked="LiveControl_Changed"/>
-                </StackPanel>
-            </Border>
-
-            <!-- Резервная копия -->
-            <Border Background="#2A2A2D" CornerRadius="10" Padding="14" Margin="0,0,0,14">
-                <StackPanel Orientation="Horizontal">
-                    <Button Content="Экспорт настроек..."
-                            Padding="12,6"
-                            Margin="0,0,8,0"
-                            Background="#36363A"
-                            Foreground="#FFFFFF"
-                            BorderBrush="#4E4E54"
-                            Cursor="Hand"
-                            Click="Export_Click"/>
-                    <Button Content="Импорт настроек..."
-                            Padding="12,6"
-                            Background="#36363A"
-                            Foreground="#FFFFFF"
-                            BorderBrush="#4E4E54"
-                            Cursor="Hand"
-                            Click="Import_Click"/>
-                </StackPanel>
-            </Border>
-
-            <!-- О программе -->
-            <Border Background="#2A2A2D" CornerRadius="10" Padding="14" Margin="0,0,0,14">
-                <StackPanel>
-                    <TextBlock Text="О программе" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                    <TextBlock x:Name="AppVersionText" Text="EdgeDock v3.2.3" FontSize="12" Foreground="#D4D4DC" Margin="0,0,0,2"/>
-                    <TextBlock FontSize="12" Foreground="#B4B4BE" Margin="0,0,0,2">
-                        <Run Text="Разработчик: "/>
-                        <Hyperlink NavigateUri="https://fedyaevas.com" Foreground="#60CDFF" RequestNavigate="AboutLink_RequestNavigate">
-                            <Run Text="Fedyaevas.com"/>
-                        </Hyperlink>
-                    </TextBlock>
-                    <TextBlock FontSize="12" Foreground="#B4B4BE">
-                        <Run Text="Лицензия: "/>
-                        <Hyperlink NavigateUri="https://github.com/fedyaevahome-cloud/EdgeDock/blob/main/LICENSE" Foreground="#60CDFF" RequestNavigate="AboutLink_RequestNavigate">
-                            <Run Text="MIT License"/>
-                        </Hyperlink>
-                    </TextBlock>
-                </StackPanel>
-            </Border>
-
-            <!-- Кнопки -->
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <Button Content="Выйти из EdgeDock"
-                        Padding="12,7"
-                        Background="#3E2224"
-                        Foreground="#FF9E9E"
-                        BorderBrush="#663539"
-                        Cursor="Hand"
-                        Click="ExitApp_Click"/>
-                <Button Grid.Column="3"
-                        Content="Готово"
-                        Padding="22,7"
-                        Background="#60CDFF"
-                        Foreground="#111111"
-                        FontWeight="SemiBold"
-                        BorderThickness="0"
-                        Cursor="Hand"
-                        Click="Close_Click"/>
-            </Grid>
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="Настройки EdgeDock" FontSize="19" FontWeight="SemiBold"/>
+            <TextBlock Text="Все изменения применяются и сохраняются автоматически" FontSize="11.5" Foreground="#A0A0A8" Margin="0,2,0,0"/>
         </StackPanel>
-    </ScrollViewer>
+
+        <TabControl Grid.Row="1" Style="{StaticResource FluentTabControl}">
+            <!-- Вкладка 1: Внешний вид -->
+            <TabItem Header="Внешний вид" Style="{StaticResource FluentTabItem}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <Border Background="#2A2A2D" CornerRadius="10" Padding="13" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Тема расположения ярлыков" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <ComboBox x:Name="LayoutCombo"
+                                          Style="{StaticResource FluentComboBox}"
+                                          SelectedIndex="0"
+                                          Margin="0,0,0,10"
+                                          SelectionChanged="LiveControl_Changed">
+                                    <ComboBoxItem Content="Сетка" Tag="Grid"/>
+                                    <ComboBoxItem Content="Список" Tag="List"/>
+                                    <ComboBoxItem Content="Компактный (только иконки)" Tag="Compact"/>
+                                    <ComboBoxItem Content="Плитки Windows 11" Tag="Tiles"/>
+                                </ComboBox>
+
+                                <TextBlock Text="Эффект стекла" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <ComboBox x:Name="GlassStyleCombo"
+                                          Style="{StaticResource FluentComboBox}"
+                                          SelectedIndex="0"
+                                          Margin="0,0,0,10"
+                                          SelectionChanged="LiveControl_Changed">
+                                    <ComboBoxItem Content="Матовое стекло (Frosted Blur)" Tag="FrostedBlur"/>
+                                    <ComboBoxItem Content="Акрил Windows 11 (Acrylic)" Tag="Acrylic"/>
+                                    <ComboBoxItem Content="Mica Windows 11" Tag="Mica"/>
+                                    <ComboBoxItem Content="Простая прозрачность" Tag="SimpleAlpha"/>
+                                </ComboBox>
+
+                                <DockPanel Margin="0,0,0,3">
+                                    <TextBlock Text="Прозрачность панели" FontSize="12.5" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="OpacityValueText" Text="14%" DockPanel.Dock="Right" Foreground="#60CDFF" HorizontalAlignment="Right"/>
+                                </DockPanel>
+                                <Slider x:Name="OpacitySlider" Minimum="0" Maximum="80" TickFrequency="2" IsSnapToTickEnabled="True" Value="14" ValueChanged="OpacitySlider_ValueChanged" Margin="0,0,0,10"/>
+
+                                <TextBlock Text="Размер иконок" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <UniformGrid Columns="4" Margin="0,0,0,10">
+                                    <Button x:Name="IconSmallBtn" Content="Малые" Tag="24" Height="30" Margin="0,0,3,0" Cursor="Hand" Foreground="#FFFFFF" Background="#36363C" BorderThickness="0" Click="IconPreset_Click"/>
+                                    <Button x:Name="IconMediumBtn" Content="Средние" Tag="32" Height="30" Margin="2,0,2,0" Cursor="Hand" Foreground="#FFFFFF" Background="#36363C" BorderThickness="0" Click="IconPreset_Click"/>
+                                    <Button x:Name="IconLargeBtn" Content="Крупные" Tag="40" Height="30" Margin="2,0,2,0" Cursor="Hand" Foreground="#FFFFFF" Background="#36363C" BorderThickness="0" Click="IconPreset_Click"/>
+                                    <Button x:Name="IconXLargeBtn" Content="Оч. крупные" Tag="48" Height="30" Margin="3,0,0,0" Cursor="Hand" Foreground="#FFFFFF" Background="#36363C" BorderThickness="0" Click="IconPreset_Click"/>
+                                </UniformGrid>
+
+                                <DockPanel Margin="0,0,0,3">
+                                    <TextBlock Text="Ширина панели" FontSize="12.5" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="WidthValueText" Text="330 px" DockPanel.Dock="Right" Foreground="#60CDFF" HorizontalAlignment="Right"/>
+                                </DockPanel>
+                                <Slider x:Name="WidthSlider" Minimum="260" Maximum="480" TickFrequency="10" IsSnapToTickEnabled="True" Value="330" ValueChanged="WidthSlider_ValueChanged"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#2A2A2D" CornerRadius="10" Padding="13">
+                            <StackPanel>
+                                <TextBlock Text="Цвет панели" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <RadioButton x:Name="TaskbarColorRadio"
+                                             Content="Как нижняя панель задач Windows"
+                                             Foreground="#FFFFFF"
+                                             Margin="0,0,0,5"
+                                             GroupName="ColorMode"
+                                             Checked="ColorMode_Changed"/>
+                                <RadioButton x:Name="CustomColorRadio"
+                                             Content="Пользовательский цвет"
+                                             Foreground="#FFFFFF"
+                                             Margin="0,0,0,6"
+                                             GroupName="ColorMode"
+                                             Checked="ColorMode_Changed"/>
+
+                                <StackPanel x:Name="CustomColorPanel" Margin="20,0,0,10">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <Button Width="24" Height="24" Margin="0,0,6,0" Background="#202020" BorderBrush="#666" Tag="#202020" Click="ColorPreset_Click"/>
+                                        <Button Width="24" Height="24" Margin="0,0,6,0" Background="#1B2A4A" BorderBrush="#666" Tag="#1B2A4A" Click="ColorPreset_Click"/>
+                                        <Button Width="24" Height="24" Margin="0,0,6,0" Background="#1F3B3A" BorderBrush="#666" Tag="#1F3B3A" Click="ColorPreset_Click"/>
+                                        <Button Width="24" Height="24" Margin="0,0,6,0" Background="#3B203B" BorderBrush="#666" Tag="#3B203B" Click="ColorPreset_Click"/>
+                                        <Button Width="24" Height="24" Margin="0,0,6,0" Background="#F3F3F5" BorderBrush="#999" Tag="#F3F3F5" Click="ColorPreset_Click"/>
+                                    </StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="110"/>
+                                            <ColumnDefinition Width="32"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="HEX:" VerticalAlignment="Center" Foreground="#B8B8BE" Margin="0,0,6,0"/>
+                                        <TextBox x:Name="HexColorBox"
+                                                 Grid.Column="1"
+                                                 Height="26"
+                                                 Padding="6,2"
+                                                 Background="#1E1E20"
+                                                 Foreground="#FFFFFF"
+                                                 BorderBrush="#4A4A50"
+                                                 TextChanged="HexColorBox_TextChanged"/>
+                                        <Border x:Name="ColorPreviewBox"
+                                                Grid.Column="2"
+                                                Width="24"
+                                                Height="24"
+                                                Margin="6,0,0,0"
+                                                CornerRadius="5"
+                                                BorderBrush="#666"
+                                                BorderThickness="1"/>
+                                    </Grid>
+                                </StackPanel>
+
+                                <TextBlock Text="Акцентный цвет (иконки, индикатор края)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Width="22" Height="22" Margin="0,0,6,0" Background="#60CDFF" BorderBrush="#888" Tag="#60CDFF" Click="AccentPreset_Click"/>
+                                    <Button Width="22" Height="22" Margin="0,0,6,0" Background="#9B8BFF" BorderBrush="#888" Tag="#9B8BFF" Click="AccentPreset_Click"/>
+                                    <Button Width="22" Height="22" Margin="0,0,6,0" Background="#5BE49B" BorderBrush="#888" Tag="#5BE49B" Click="AccentPreset_Click"/>
+                                    <Button Width="22" Height="22" Margin="0,0,6,0" Background="#FFB84D" BorderBrush="#888" Tag="#FFB84D" Click="AccentPreset_Click"/>
+                                    <Button Width="22" Height="22" Margin="0,0,6,0" Background="#F00B6A" BorderBrush="#888" Tag="#F00B6A" Click="AccentPreset_Click"/>
+                                    <TextBox x:Name="AccentHexBox"
+                                             Width="92"
+                                             Height="25"
+                                             Margin="6,0,0,0"
+                                             Padding="6,2"
+                                             Background="#1E1E20"
+                                             Foreground="#FFFFFF"
+                                             BorderBrush="#4A4A50"
+                                             TextChanged="AccentHexBox_TextChanged"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Вкладка 2: Поведение -->
+            <TabItem Header="Поведение" Style="{StaticResource FluentTabItem}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <Border Background="#2A2A2D" CornerRadius="10" Padding="14" Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="Расположение панели" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <RadioButton x:Name="EdgeLeftRadio" Content="Слева" Foreground="#FFFFFF" Margin="0,0,28,0" GroupName="Edge" Checked="LiveControl_Changed"/>
+                                <RadioButton x:Name="EdgeRightRadio" Content="Справа" Foreground="#FFFFFF" GroupName="Edge" Checked="LiveControl_Changed"/>
+                            </StackPanel>
+                            <TextBlock Text="Монитор" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                            <ComboBox x:Name="MonitorCombo" Style="{StaticResource FluentComboBox}" SelectionChanged="LiveControl_Changed"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="#2A2A2D" CornerRadius="10" Padding="14" Margin="0,0,0,10">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,4">
+                                <TextBlock Text="Задержка перед открытием" FontSize="12.5" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="OpenDelayText" Text="120 мс" DockPanel.Dock="Right" Foreground="#60CDFF" HorizontalAlignment="Right"/>
+                            </DockPanel>
+                            <Slider x:Name="OpenDelaySlider" Minimum="0" Maximum="1000" TickFrequency="20" IsSnapToTickEnabled="True" Value="120" ValueChanged="OpenDelaySlider_ValueChanged" Margin="0,0,0,12"/>
+
+                            <DockPanel Margin="0,0,0,4">
+                                <TextBlock Text="Задержка перед скрытием" FontSize="12.5" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="HideDelayText" Text="450 мс" DockPanel.Dock="Right" Foreground="#60CDFF" HorizontalAlignment="Right"/>
+                            </DockPanel>
+                            <Slider x:Name="HideDelaySlider" Minimum="100" Maximum="3000" TickFrequency="50" IsSnapToTickEnabled="True" Value="450" ValueChanged="HideDelaySlider_ValueChanged" Margin="0,0,0,10"/>
+
+                            <DockPanel Margin="0,0,0,4">
+                                <TextBlock Text="Высота полоски у края" FontSize="12.5" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="TriggerHeightText" Text="65%" DockPanel.Dock="Right" Foreground="#60CDFF" HorizontalAlignment="Right"/>
+                            </DockPanel>
+                            <Slider x:Name="TriggerHeightSlider" Minimum="20" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" Value="65" ValueChanged="TriggerHeightSlider_ValueChanged" Margin="0,0,0,10"/>
+
+                            <DockPanel Margin="0,0,0,4">
+                                <TextBlock Text="Смещение полоски по вертикали" FontSize="12.5" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="TriggerOffsetText" Text="50%" DockPanel.Dock="Right" Foreground="#60CDFF" HorizontalAlignment="Right"/>
+                            </DockPanel>
+                            <Slider x:Name="TriggerOffsetSlider" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" Value="50" ValueChanged="TriggerOffsetSlider_ValueChanged"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="#2A2A2D" CornerRadius="10" Padding="14">
+                        <StackPanel>
+                            <CheckBox x:Name="EdgeIndicatorCheck" Content="Показывать полоску-подсказку у края экрана" Foreground="#FFFFFF" FontSize="12.5" Margin="0,0,0,10" Checked="LiveControl_Changed" Unchecked="LiveControl_Changed"/>
+                            <CheckBox x:Name="SearchBarCheck" Content="Показывать строку быстрого поиска в панели" Foreground="#FFFFFF" FontSize="12.5" Margin="0,0,0,10" Checked="LiveControl_Changed" Unchecked="LiveControl_Changed"/>
+                            <CheckBox x:Name="HotkeyCheck" Content="Открывать / скрывать панель по Ctrl + Alt + D" Foreground="#FFFFFF" FontSize="12.5" Margin="0,0,0,10" Checked="LiveControl_Changed" Unchecked="LiveControl_Changed"/>
+                            <CheckBox x:Name="IgnoreFullscreenCheck" Content="Не открывать поверх игр и полноэкранного видео" Foreground="#FFFFFF" FontSize="12.5" Margin="0,0,0,10" Checked="LiveControl_Changed" Unchecked="LiveControl_Changed"/>
+                            <CheckBox x:Name="ShowStatusBarCheck" Content="Показывать мини-статус CPU / RAM внизу панели" Foreground="#FFFFFF" FontSize="12.5" Checked="LiveControl_Changed" Unchecked="LiveControl_Changed"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Вкладка 3: Система и о программе -->
+            <TabItem Header="Система" Style="{StaticResource FluentTabItem}">
+                <StackPanel>
+                    <Border Background="#2A2A2D" CornerRadius="10" Padding="14" Margin="0,0,0,10">
+                        <CheckBox x:Name="AutoStartCheck" Content="Запускать EdgeDock вместе с Windows" Foreground="#FFFFFF" FontSize="13" Checked="LiveControl_Changed" Unchecked="LiveControl_Changed"/>
+                    </Border>
+
+                    <Border Background="#2A2A2D" CornerRadius="10" Padding="14" Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="Резервная копия" FontSize="12.5" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                            <TextBlock Text="Локальная копия config.json.bak создаётся автоматически перед каждым сохранением." FontSize="11" Foreground="#9A9AA4" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Экспорт настроек..."
+                                        Padding="12,6"
+                                        Margin="0,0,8,0"
+                                        Background="#36363A"
+                                        Foreground="#FFFFFF"
+                                        BorderBrush="#4E4E54"
+                                        Cursor="Hand"
+                                        Click="Export_Click"/>
+                                <Button Content="Импорт настроек..."
+                                        Padding="12,6"
+                                        Background="#36363A"
+                                        Foreground="#FFFFFF"
+                                        BorderBrush="#4E4E54"
+                                        Cursor="Hand"
+                                        Click="Import_Click"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="#2A2A2D" CornerRadius="10" Padding="14">
+                        <StackPanel>
+                            <TextBlock Text="О программе" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                            <TextBlock x:Name="AppVersionText" Text="EdgeDock v3.4.1" FontSize="12.5" Foreground="#D4D4DC" Margin="0,0,0,4"/>
+                            <TextBlock FontSize="12" Foreground="#B4B4BE" Margin="0,0,0,3">
+                                <Run Text="Разработчик: "/>
+                                <Hyperlink NavigateUri="https://fedyaevas.com" Foreground="#60CDFF" RequestNavigate="AboutLink_RequestNavigate">
+                                    <Run Text="Fedyaevas.com"/>
+                                </Hyperlink>
+                            </TextBlock>
+                            <TextBlock FontSize="12" Foreground="#B4B4BE" Margin="0,0,0,3">
+                                <Run Text="Лицензия: "/>
+                                <Hyperlink NavigateUri="https://github.com/fedyaevahome-cloud/EdgeDock/blob/main/LICENSE" Foreground="#60CDFF" RequestNavigate="AboutLink_RequestNavigate">
+                                    <Run Text="MIT License"/>
+                                </Hyperlink>
+                            </TextBlock>
+                            <TextBlock FontSize="12" Foreground="#B4B4BE" Margin="0,4,0,10">
+                                <Hyperlink NavigateUri="https://github.com/fedyaevahome-cloud/EdgeDock#поддержать-проект" Foreground="#60CDFF" RequestNavigate="AboutLink_RequestNavigate">
+                                    <Run Text="♥ Поддержать проект"/>
+                                </Hyperlink>
+                            </TextBlock>
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="CheckUpdatesBtn"
+                                        Content="Проверить обновления"
+                                        Padding="12,5"
+                                        Background="#36363A"
+                                        Foreground="#FFFFFF"
+                                        BorderBrush="#4E4E54"
+                                        Cursor="Hand"
+                                        Click="CheckUpdates_Click"/>
+                                <TextBlock x:Name="UpdateStatusText"
+                                           FontSize="11.5"
+                                           Foreground="#B0B0B8"
+                                           VerticalAlignment="Center"
+                                           Margin="10,0,0,0"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+
+        <!-- Нижняя панель действий: только безопасная кнопка «Готово» -->
+        <Grid Grid.Row="2" Margin="0,12,0,0">
+            <TextBlock Text="Выход из EdgeDock доступен через меню в трее" FontSize="11" Foreground="#888892" VerticalAlignment="Center"/>
+            <Button x:Name="DoneBtn"
+                    HorizontalAlignment="Right"
+                    Content="Готово"
+                    Padding="24,7"
+                    Background="#60CDFF"
+                    Foreground="#111111"
+                    FontWeight="SemiBold"
+                    BorderThickness="0"
+                    Cursor="Hand"
+                    Click="Close_Click"/>
+        </Grid>
+    </Grid>
 </Window>

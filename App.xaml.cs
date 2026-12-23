@@ -97,16 +97,20 @@ public partial class App : Application
             _settingsWindow.Closed += (_, _) =>
             {
                 _settingsWindow = null;
+                _triggerWindow?.SetPreviewMode(false);
+                if (_dockWindow?.IsVisible == true) _triggerWindow?.SetTriggerVisible(false);
                 _dockWindow?.SetSettingsPreviewActive(false);
             };
 
             _dockWindow?.SetSettingsPreviewActive(true);
+            _triggerWindow?.SetPreviewMode(true);
             _settingsWindow.Show();
             _settingsWindow.Activate();
         }
         catch (Exception ex)
         {
             _settingsWindow = null;
+            _triggerWindow?.SetPreviewMode(false);
             _dockWindow?.SetSettingsPreviewActive(false);
             MessageBox.Show($"Не удалось открыть настройки:\n{ex.Message}", "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Error);
         }

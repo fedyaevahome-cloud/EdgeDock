@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Windows;
-using System.Windows.Navigation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Navigation;
 using System.Windows.Threading;
 using EdgeDock.Models;
 using EdgeDock.Services;
@@ -87,8 +87,8 @@ public partial class SettingsWindow : Window
             UpdateColorPreview();
 
             OpacitySlider.Value = Math.Clamp(Math.Round((1.0 - _workingConfig.Opacity) * 100), 0, 80);
-            UpdateIconPresetButtons(_workingConfig.IconSize);
             WidthSlider.Value = Math.Clamp(_workingConfig.PanelWidth, 260, 480);
+            OpenDelaySlider.Value = Math.Clamp(_workingConfig.TriggerOpenDelayMs, 0, 1000);
             HideDelaySlider.Value = Math.Clamp(_workingConfig.AutoHideDelayMs, 100, 3000);
 
             bool realAutoStart = AutoStartService.IsEnabled();
@@ -97,10 +97,36 @@ public partial class SettingsWindow : Window
             EdgeIndicatorCheck.IsChecked = _workingConfig.ShowEdgeIndicator;
             SearchBarCheck.IsChecked = _workingConfig.ShowSearchBar;
             HotkeyCheck.IsChecked = _workingConfig.EnableGlobalHotkey;
+            IgnoreFullscreenCheck.IsChecked = _workingConfig.IgnoreFullscreenApps;
+            ShowStatusBarCheck.IsChecked = _workingConfig.ShowStatusBar;
+
+            MonitorCombo.Items.Clear();
+            var monitors = Win11Interop.GetAllMonitors();
+            int selMonIdx = 0;
+            for (int i = 0; i < monitors.Count; i++)
+            {
+                MonitorCombo.Items.Add(new ComboBoxItem { Content = monitors[i].FriendlyName, Tag = monitors[i].DeviceName });
+                if (!string.IsNullOrWhiteSpace(_workingConfig.SelectedMonitorDevice) &&
+                    string.Equals(monitors[i].DeviceName, _workingConfig.SelectedMonitorDevice, StringComparison.OrdinalIgnoreCase))
+                {
+                    selMonIdx = i;
+                }
+            }
+            if (MonitorCombo.Items.Count > 0)
+                MonitorCombo.SelectedIndex = selMonIdx;
+
+            TriggerHeightSlider.Value = Math.Clamp(_workingConfig.TriggerHeightPercent, 20, 100);
+            TriggerOffsetSlider.Value = Math.Clamp(_workingConfig.TriggerOffsetPercent, 0, 100);
 
             OpacityValueText.Text = $"{Math.Round(OpacitySlider.Value)}%";
             WidthValueText.Text = $"{Math.Round(WidthSlider.Value)} px";
+            OpenDelayText.Text = $"{Math.Round(OpenDelaySlider.Value)} мс";
             HideDelayText.Text = $"{Math.Round(HideDelaySlider.Value)} мс";
+            TriggerHeightText.Text = $"{Math.Round(TriggerHeightSlider.Value)}%";
+            TriggerOffsetText.Text = $"{Math.Round(TriggerOffsetSlider.Value)}%";
+
+            UpdateAccentVisuals();
+            UpdateIconPresetButtons(_workingConfig.IconSize);
 
             var ver = Assembly.GetExecutingAssembly().GetName().Version;
             if (AppVersionText is not null && ver is not null)
@@ -118,9 +144,9 @@ public partial class SettingsWindow : Window
     {
         if (_isLoading || _workingConfig is null || EdgeLeftRadio is null || LayoutCombo is null ||
             CustomColorRadio is null || HexColorBox is null || AccentHexBox is null ||
-            OpacitySlider is null || WidthSlider is null ||
+            OpacitySlider is null || WidthSlider is null || OpenDelaySlider is null ||
             HideDelaySlider is null || AutoStartCheck is null || EdgeIndicatorCheck is null ||
-            SearchBarCheck is null || HotkeyCheck is null)
+            SearchBarCheck is null || HotkeyCheck is null || IgnoreFullscreenCheck is null)
             return;
 
         _workingConfig.Edge = EdgeLeftRadio.IsChecked == true ? DockEdge.Left : DockEdge.Right;
@@ -149,11 +175,21 @@ public partial class SettingsWindow : Window
 
         _workingConfig.Opacity = Math.Round(1.0 - (OpacitySlider.Value / 100.0), 2);
         _workingConfig.PanelWidth = (int)Math.Round(WidthSlider.Value);
+        _workingConfig.TriggerOpenDelayMs = (int)Math.Round(OpenDelaySlider.Value);
         _workingConfig.AutoHideDelayMs = (int)Math.Round(HideDelaySlider.Value);
         _workingConfig.StartWithWindows = AutoStartCheck.IsChecked == true;
         _workingConfig.ShowEdgeIndicator = EdgeIndicatorCheck.IsChecked == true;
         _workingConfig.ShowSearchBar = SearchBarCheck.IsChecked == true;
         _workingConfig.EnableGlobalHotkey = HotkeyCheck.IsChecked == true;
+        _workingConfig.IgnoreFullscreenApps = IgnoreFullscreenCheck.IsChecked == true;
+        if (ShowStatusBarCheck is not null)
+            _workingConfig.ShowStatusBar = ShowStatusBarCheck.IsChecked == true;
+        if (TriggerHeightSlider is not null)
+            _workingConfig.TriggerHeightPercent = (int)Math.Round(TriggerHeightSlider.Value);
+        if (TriggerOffsetSlider is not null)
+            _workingConfig.TriggerOffsetPercent = (int)Math.Round(TriggerOffsetSlider.Value);
+        if (MonitorCombo?.SelectedItem is ComboBoxItem mi)
+            _workingConfig.SelectedMonitorDevice = mi.Tag?.ToString() ?? string.Empty;
     }
 
     private void ScheduleApplyAndSave()
@@ -176,6 +212,25 @@ public partial class SettingsWindow : Window
     {
         if (CustomColorPanel is not null)
             CustomColorPanel.IsEnabled = CustomColorRadio?.IsChecked == true;
+    }
+
+    private void UpdateAccentVisuals()
+    {
+        var accent = Win11Interop.ParseHexColor(_workingConfig.AccentColorHex, Color.FromRgb(0x60, 0xCD, 0xFF));
+        var accentBrush = new SolidColorBrush(accent);
+        var contrastBrush = new SolidColorBrush(Win11Interop.GetContrastTextColor(accent));
+
+        if (DoneBtn is not null)
+        {
+            DoneBtn.Background = accentBrush;
+            DoneBtn.Foreground = contrastBrush;
+        }
+        if (OpacityValueText is not null) OpacityValueText.Foreground = accentBrush;
+        if (WidthValueText is not null) WidthValueText.Foreground = accentBrush;
+        if (OpenDelayText is not null) OpenDelayText.Foreground = accentBrush;
+        if (HideDelayText is not null) HideDelayText.Foreground = accentBrush;
+        if (TriggerHeightText is not null) TriggerHeightText.Foreground = accentBrush;
+        if (TriggerOffsetText is not null) TriggerOffsetText.Foreground = accentBrush;
     }
 
     private void LiveControl_Changed(object sender, RoutedEventArgs e) => ScheduleApplyAndSave();
@@ -211,7 +266,16 @@ public partial class SettingsWindow : Window
         ScheduleApplyAndSave();
     }
 
-    private void AccentHexBox_TextChanged(object sender, TextChangedEventArgs e) => ScheduleApplyAndSave();
+    private void AccentHexBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (Win11Interop.TryParseHexColor(AccentHexBox.Text, out _))
+        {
+            _workingConfig.AccentColorHex = AccentHexBox.Text.Trim();
+            UpdateAccentVisuals();
+            UpdateIconPresetButtons(_workingConfig.IconSize);
+        }
+        ScheduleApplyAndSave();
+    }
 
     private void UpdateColorPreview()
     {
@@ -247,17 +311,17 @@ public partial class SettingsWindow : Window
             _ => 48
         };
 
+        var accent = Win11Interop.ParseHexColor(_workingConfig.AccentColorHex, Color.FromRgb(0x60, 0xCD, 0xFF));
+        var activeBg = new SolidColorBrush(accent);
+        var activeFg = new SolidColorBrush(Win11Interop.GetContrastTextColor(accent));
+
         Button[] btns = { IconSmallBtn, IconMediumBtn, IconLargeBtn, IconXLargeBtn };
         foreach (var b in btns)
         {
             if (b is null) continue;
             bool active = int.TryParse(b.Tag?.ToString(), out int t) && t == snapped;
-            b.Background = active
-                ? new SolidColorBrush(Color.FromRgb(0x60, 0xCD, 0xFF))
-                : new SolidColorBrush(Color.FromRgb(0x36, 0x36, 0x3C));
-            b.Foreground = active
-                ? new SolidColorBrush(Color.FromRgb(0x11, 0x11, 0x11))
-                : Brushes.White;
+            b.Background = active ? activeBg : new SolidColorBrush(Color.FromRgb(0x36, 0x36, 0x3C));
+            b.Foreground = active ? activeFg : Brushes.White;
             b.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
         }
     }
@@ -266,6 +330,13 @@ public partial class SettingsWindow : Window
     {
         if (WidthValueText is not null)
             WidthValueText.Text = $"{Math.Round(e.NewValue)} px";
+        ScheduleApplyAndSave();
+    }
+
+    private void OpenDelaySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (OpenDelayText is not null)
+            OpenDelayText.Text = $"{Math.Round(e.NewValue)} мс";
         ScheduleApplyAndSave();
     }
 
@@ -338,13 +409,56 @@ public partial class SettingsWindow : Window
         e.Handled = true;
     }
 
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
-    private void ExitApp_Click(object sender, RoutedEventArgs e)
+    private void TriggerHeightSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        _hasPendingSave = false;
-        _saveDebounceTimer.Stop();
-        Close();
-        _onExitApp?.Invoke();
+        if (TriggerHeightText is not null)
+            TriggerHeightText.Text = $"{Math.Round(e.NewValue)}%";
+        ScheduleApplyAndSave();
     }
+
+    private void TriggerOffsetSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (TriggerOffsetText is not null)
+            TriggerOffsetText.Text = $"{Math.Round(e.NewValue)}%";
+        ScheduleApplyAndSave();
+    }
+
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        if (CheckUpdatesBtn is null || UpdateStatusText is null) return;
+        CheckUpdatesBtn.IsEnabled = false;
+        UpdateStatusText.Text = "Проверка...";
+        try
+        {
+            var res = await UpdateCheckerService.CheckLatestReleaseAsync();
+            if (!res.Success)
+            {
+                UpdateStatusText.Text = "Не удалось проверить";
+            }
+            else if (res.HasUpdate)
+            {
+                UpdateStatusText.Text = $"Доступна v{res.LatestVersion}!";
+                var answer = MessageBox.Show(
+                    $"Найдена новая версия EdgeDock v{res.LatestVersion}.\nОткрыть страницу загрузки на GitHub?",
+                    "Обновление EdgeDock",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Information);
+                if (answer == MessageBoxResult.Yes)
+                {
+                    Process.Start(new ProcessStartInfo(res.ReleaseUrl) { UseShellExecute = true });
+                }
+            }
+            else
+            {
+                UpdateStatusText.Text = "Установлена последняя версия";
+            }
+        }
+        finally
+        {
+            CheckUpdatesBtn.IsEnabled = true;
+        }
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
 }

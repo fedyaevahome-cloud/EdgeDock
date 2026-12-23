@@ -11,6 +11,7 @@ public static class ConfigService
         "EdgeDock");
 
     private static readonly string ConfigPath = Path.Combine(ConfigDir, "config.json");
+    private static readonly string BackupPath = Path.Combine(ConfigDir, "config.json.bak");
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -35,6 +36,17 @@ public static class ConfigService
         }
         catch
         {
+            try
+            {
+                if (File.Exists(BackupPath))
+                {
+                    string bakJson = File.ReadAllText(BackupPath);
+                    var bakCfg = JsonSerializer.Deserialize<AppConfig>(bakJson, JsonOptions);
+                    if (bakCfg is not null) return Normalize(bakCfg);
+                }
+            }
+            catch { }
+
             return AppConfig.CreateDefault();
         }
     }
@@ -43,7 +55,13 @@ public static class ConfigService
     {
         try
         {
+            config.EnsureProfiles();
             Directory.CreateDirectory(ConfigDir);
+            if (File.Exists(ConfigPath))
+            {
+                try { File.Copy(ConfigPath, BackupPath, overwrite: true); } catch { }
+            }
+
             string tempPath = ConfigPath + ".tmp";
             string json = JsonSerializer.Serialize(config, JsonOptions);
             File.WriteAllText(tempPath, json);
@@ -54,6 +72,7 @@ public static class ConfigService
 
     public static void ExportTo(AppConfig config, string destinationPath)
     {
+        config.EnsureProfiles();
         string json = JsonSerializer.Serialize(config, JsonOptions);
         File.WriteAllText(destinationPath, json);
     }
@@ -71,9 +90,13 @@ public static class ConfigService
         cfg.PanelWidth = Math.Clamp(cfg.PanelWidth, 240, 520);
         cfg.IconSize = Math.Clamp(cfg.IconSize, 16, 64);
         cfg.AutoHideDelayMs = Math.Clamp(cfg.AutoHideDelayMs, 100, 3000);
+        cfg.TriggerOpenDelayMs = Math.Clamp(cfg.TriggerOpenDelayMs, 0, 1000);
         cfg.TriggerWidthPx = Math.Clamp(cfg.TriggerWidthPx, 2, 16);
+        cfg.TriggerHeightPercent = Math.Clamp(cfg.TriggerHeightPercent, 20, 100);
+        cfg.TriggerOffsetPercent = Math.Clamp(cfg.TriggerOffsetPercent, 0, 100);
         cfg.AccentColorHex = string.IsNullOrWhiteSpace(cfg.AccentColorHex) ? "#60CDFF" : cfg.AccentColorHex;
-        cfg.Groups ??= new();
+        cfg.SelectedMonitorDevice ??= string.Empty;
+        cfg.EnsureProfiles();
         return cfg;
     }
 }

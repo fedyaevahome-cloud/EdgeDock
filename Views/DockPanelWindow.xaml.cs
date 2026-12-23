@@ -1,3 +1,4 @@
+using System.Data;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -29,6 +30,8 @@ public partial class DockPanelWindow : Window
     private readonly DispatcherTimer _themeChangeDebounceTimer;
     private readonly DispatcherTimer _fullscreenMonitorTimer;
     private readonly DispatcherTimer _autoHideWatchdogTimer;
+    private readonly DispatcherTimer _statusTimer;
+    private Action? _spotlightPrimaryAction;
     private const int WM_SETTINGCHANGE = 0x001A;
     private const int WM_THEMECHANGED = 0x031A;
     private const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
@@ -47,9 +50,13 @@ public partial class DockPanelWindow : Window
     private Brush _groupBg = new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
     private string _searchQuery = string.Empty;
     private const string InternalDragFormat = "EdgeDockShortcutMove";
+    private const string InternalGroupDragFormat = "EdgeDockGroupMove";
     private Point _dragStartPoint;
+    private Point _groupDragStartPoint;
     private ShortcutItem? _draggedItem;
     private ShortcutGroup? _draggedFromGroup;
+    private ShortcutGroup? _draggedGroup;
+    private string? _pendingRenameGroupId;
 
     public event Action? PanelShown;
     public event Action? PanelHidden;
@@ -58,6 +65,7 @@ public partial class DockPanelWindow : Window
     {
         InitializeComponent();
         _config = config;
+        _config.EnsureProfiles();
         _openSettings = openSettings;
         _exitApp = exitApp;
 
@@ -138,6 +146,12 @@ public partial class DockPanelWindow : Window
             }
         };
 
+        _statusTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(2000)
+        };
+        _statusTimer.Tick += (_, _) => RefreshStatusBar();
+
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         SourceInitialized += (_, _) =>
@@ -209,7 +223,7 @@ public partial class DockPanelWindow : Window
 
         // Поверх обычных окон (Проводник, браузер и т.д.) закреплённая панель остаётся видимой,
         // но автоматически уходит на задний план при запуске полноэкранной игры или презентации.
-        bool fullscreenActive = Win11Interop.IsFullscreenAppActive();
+        bool fullscreenActive = _config.IgnoreFullscreenApps && Win11Interop.IsFullscreenAppActive();
         bool desiredTopmost = !fullscreenActive;
 
         if (Topmost != desiredTopmost)
@@ -299,7 +313,7 @@ public partial class DockPanelWindow : Window
             _secondaryText = new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
             _cardHover = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
             _groupBg = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF));
-            RootBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+            RootBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF));
             SearchBorder.Background = new SolidColorBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
             SearchBox.Foreground = Brushes.White;
             SearchBox.CaretBrush = Brushes.White;
@@ -331,10 +345,14 @@ public partial class DockPanelWindow : Window
         HideBtn.Foreground = _primaryText;
         SearchBorder.Visibility = _config.ShowSearchBar ? Visibility.Visible : Visibility.Collapsed;
         UpdatePinVisual();
+        UpdateTrashBadge();
 
         _currentBaseColor = baseColor;
         Win11Interop.ApplyGlassBackdrop(this, _config.GlassStyle, _currentBaseColor, _config.Opacity, _isDark);
         PositionPanel();
+        StatusBarBorder.Visibility = _config.ShowStatusBar ? Visibility.Visible : Visibility.Collapsed;
+        UpdateStatusTimerState();
+        RebuildProfilesBar();
         RebuildWatchers();
         RebuildGroups();
     }
@@ -351,11 +369,14 @@ public partial class DockPanelWindow : Window
 
     private void PositionPanel()
     {
-        var workArea = SystemParameters.WorkArea;
+        const double edgeGap = 8.0;
+        var workArea = Win11Interop.GetMonitorWorkArea(_config.SelectedMonitorDevice);
         Width = Math.Clamp(_config.PanelWidth, 240, 520);
-        Height = Math.Min(workArea.Height - 24, Math.Max(420, workArea.Height * 0.88));
+        Height = Math.Min(workArea.Height - 28, Math.Max(420, workArea.Height * 0.88));
         Top = workArea.Top + (workArea.Height - Height) / 2.0;
-        Left = _config.Edge == DockEdge.Left ? workArea.Left : workArea.Right - Width;
+        Left = _config.Edge == DockEdge.Left
+            ? workArea.Left + edgeGap
+            : workArea.Right - Width - edgeGap;
     }
 
     private bool _isHiding;
@@ -387,6 +408,8 @@ public partial class DockPanelWindow : Window
         var fadeEase = new CubicEase { EasingMode = EasingMode.EaseOut };
         BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = fadeEase });
         SlideTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(290)) { EasingFunction = slideEase });
+        UpdateTrashBadge();
+        UpdateStatusTimerState();
         UpdateWatchdogState();
         PanelShown?.Invoke();
     }
@@ -406,6 +429,7 @@ public partial class DockPanelWindow : Window
                 _isHiding = false;
                 Hide();
                 _autoHideWatchdogTimer.Stop();
+                _statusTimer.Stop();
                 _isDraggingOver = false;
                 PanelHidden?.Invoke();
             }
@@ -582,8 +606,328 @@ public partial class DockPanelWindow : Window
         return source.ToList();
     }
 
+
+    private void UpdateStatusTimerState()
+    {
+        if (IsVisible && _config.ShowStatusBar && !_isHiding)
+        {
+            RefreshStatusBar();
+            if (!_statusTimer.IsEnabled)
+                _statusTimer.Start();
+        }
+        else
+        {
+            if (_statusTimer.IsEnabled)
+                _statusTimer.Stop();
+        }
+    }
+
+    private void RefreshStatusBar()
+    {
+        if (!_config.ShowStatusBar || StatusCpuText is null || StatusRamText is null) return;
+        var (cpu, ram) = Win11Interop.GetSystemCpuAndRamUsage();
+        StatusCpuText.Text = $"CPU: {cpu}%";
+        StatusRamText.Text = $"RAM: {ram}%";
+        StatusCpuText.Foreground = _secondaryText;
+        StatusRamText.Foreground = _secondaryText;
+        StatusBarBorder.Background = _isDark
+            ? new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF))
+            : new SolidColorBrush(Color.FromArgb(0x10, 0x00, 0x00, 0x00));
+    }
+
+    private void RebuildProfilesBar()
+    {
+        if (ProfilesBar is null) return;
+        _config.EnsureProfiles();
+        ProfilesBar.Children.Clear();
+
+        var activeFg = new SolidColorBrush(Win11Interop.GetContrastTextColor(_accentColor));
+
+        foreach (var profile in _config.Profiles)
+        {
+            bool isActive = profile.Id == _config.ActiveProfileId;
+            var btn = new Button
+            {
+                Style = (Style)Application.Current.Resources["FluentIconButton"],
+                Content = profile.Name,
+                FontSize = 11.5,
+                FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal,
+                Padding = new Thickness(10, 4, 10, 4),
+                Margin = new Thickness(0, 0, 5, 0),
+                Background = isActive ? _accentBrush : _groupBg,
+                Foreground = isActive ? activeFg : _primaryText
+            };
+            var captured = profile;
+            btn.Click += (_, _) =>
+            {
+                if (_config.ActiveProfileId == captured.Id) return;
+                _config.SwitchProfile(captured.Id);
+                ConfigService.Save(_config);
+                RebuildProfilesBar();
+                RebuildWatchers();
+                RebuildGroups();
+            };
+
+            var pMenu = new ContextMenu();
+            var renItem = new MenuItem { Header = "Переименовать профиль" };
+            renItem.Click += (_, _) =>
+            {
+                string? newName = PromptText("Переименовать профиль", "Название профиля:", captured.Name);
+                if (!string.IsNullOrWhiteSpace(newName))
+                {
+                    captured.Name = newName.Trim();
+                    ConfigService.Save(_config);
+                    RebuildProfilesBar();
+                }
+            };
+            pMenu.Items.Add(renItem);
+
+            if (_config.Profiles.Count > 1)
+            {
+                pMenu.Items.Add(new Separator());
+                var delItem = new MenuItem { Header = "Удалить профиль" };
+                delItem.Click += (_, _) =>
+                {
+                    _config.Profiles.Remove(captured);
+                    _config.EnsureProfiles();
+                    ConfigService.Save(_config);
+                    RebuildProfilesBar();
+                    RebuildWatchers();
+                    RebuildGroups();
+                };
+                pMenu.Items.Add(delItem);
+            }
+            pMenu.Opened += (_, _) => { _isDialogOpen = true; _hideTimer.Stop(); };
+            pMenu.Closed += (_, _) => { _isDialogOpen = false; ScheduleHideIfNeeded(); };
+            btn.ContextMenu = pMenu;
+
+            ProfilesBar.Children.Add(btn);
+        }
+
+        var addProfBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["FluentIconButton"],
+            Content = "+",
+            ToolTip = "Создать новый профиль",
+            Width = 24,
+            Height = 24,
+            FontSize = 13,
+            Background = _groupBg,
+            Foreground = _secondaryText
+        };
+        addProfBtn.Click += (_, _) =>
+        {
+            string? name = PromptText("Новый профиль", "Введите название профиля (например, Работа):", string.Empty);
+            if (string.IsNullOrWhiteSpace(name)) return;
+            var np = new DockProfile
+            {
+                Name = name.Trim(),
+                Groups = new List<ShortcutGroup> { new() { Name = "Общее", IconKey = "folder", IsExpanded = true } }
+            };
+            _config.Profiles.Add(np);
+            _config.SwitchProfile(np.Id);
+            ConfigService.Save(_config);
+            RebuildProfilesBar();
+            RebuildWatchers();
+            RebuildGroups();
+        };
+        ProfilesBar.Children.Add(addProfBtn);
+    }
+
+    private string? PromptText(string title, string label, string defaultText)
+    {
+        _isDialogOpen = true;
+        try
+        {
+            var dlg = new Window
+            {
+                Title = title,
+                Width = 340,
+                Height = 165,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                ResizeMode = ResizeMode.NoResize,
+                Background = new SolidColorBrush(Color.FromRgb(0x22, 0x22, 0x26)),
+                Foreground = Brushes.White,
+                Topmost = true
+            };
+            dlg.SourceInitialized += (_, _) => Win11Interop.ApplyWindows11Style(dlg, isDark: true, useAcrylic: false);
+
+            var root = new StackPanel { Margin = new Thickness(16) };
+            root.Children.Add(new TextBlock { Text = label, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 8) });
+            var tb = new TextBox
+            {
+                Text = defaultText,
+                Height = 28,
+                Padding = new Thickness(6, 3, 6, 3),
+                Background = new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1D)),
+                Foreground = Brushes.White,
+                CaretBrush = Brushes.White,
+                BorderBrush = _accentBrush,
+                BorderThickness = new Thickness(1)
+            };
+            root.Children.Add(tb);
+
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            var ok = new Button
+            {
+                Content = "OK",
+                Width = 72,
+                Height = 28,
+                Background = _accentBrush,
+                Foreground = new SolidColorBrush(Win11Interop.GetContrastTextColor(_accentColor)),
+                BorderThickness = new Thickness(0),
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 8, 0),
+                IsDefault = true
+            };
+            ok.Click += (_, _) => { dlg.DialogResult = true; dlg.Close(); };
+            var cancel = new Button
+            {
+                Content = "Отмена",
+                Width = 72,
+                Height = 28,
+                Background = new SolidColorBrush(Color.FromRgb(0x36, 0x36, 0x3C)),
+                Foreground = Brushes.White,
+                BorderThickness = new Thickness(0),
+                IsCancel = true
+            };
+            btns.Children.Add(ok);
+            btns.Children.Add(cancel);
+            root.Children.Add(btns);
+            dlg.Content = root;
+            dlg.Loaded += (_, _) => { tb.Focus(); tb.SelectAll(); };
+
+            return dlg.ShowDialog() == true ? tb.Text : null;
+        }
+        finally
+        {
+            _isDialogOpen = false;
+            ScheduleHideIfNeeded();
+        }
+    }
+
+    private void SearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && _spotlightPrimaryAction is not null)
+        {
+            _spotlightPrimaryAction.Invoke();
+            e.Handled = true;
+        }
+    }
+
+    private void UpdateSpotlightResults()
+    {
+        _spotlightPrimaryAction = null;
+        if (SpotlightContainer is null) return;
+        SpotlightContainer.Children.Clear();
+
+        if (string.IsNullOrWhiteSpace(_searchQuery)) return;
+
+        // 1. Встроенный калькулятор
+        if (TryEvaluateMath(_searchQuery, out string calcResult))
+        {
+            Action copyAction = () =>
+            {
+                try { Clipboard.SetText(calcResult); } catch { }
+                SearchBox.Clear();
+            };
+            _spotlightPrimaryAction = copyAction;
+            SpotlightContainer.Children.Add(CreateSpotlightCard($"= {calcResult}", "Нажмите Enter, чтобы скопировать результат", copyAction));
+            return;
+        }
+
+        // 2. Быстрое открытие URL
+        if (LooksLikeUrl(_searchQuery))
+        {
+            string fullUrl = _searchQuery.Contains("://", StringComparison.Ordinal) ? _searchQuery : "https://" + _searchQuery;
+            Action openUrlAction = () => LaunchUrl(fullUrl);
+            _spotlightPrimaryAction = openUrlAction;
+            SpotlightContainer.Children.Add(CreateSpotlightCard($"Открыть {fullUrl}", "Нажмите Enter для перехода в браузер", openUrlAction));
+            return;
+        }
+
+        // 3. Первое совпадение среди ярлыков для быстрого запуска по Enter
+        foreach (var group in _config.Groups)
+        {
+            var match = GetDisplayedItems(group).FirstOrDefault();
+            if (match is not null)
+            {
+                _spotlightPrimaryAction = () =>
+                {
+                    if (match.IsUrl) LaunchUrl(match.TargetPath);
+                    else LaunchPath(match.TargetPath, match.Arguments, match);
+                };
+                break;
+            }
+        }
+    }
+
+    private Border CreateSpotlightCard(string title, string subtitle, Action onClick)
+    {
+        var card = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0x2E, _accentColor.R, _accentColor.G, _accentColor.B)),
+            BorderBrush = _accentBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(10, 7, 10, 7),
+            Margin = new Thickness(0, 0, 0, 8),
+            Cursor = Cursors.Hand
+        };
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock { Text = title, Foreground = _primaryText, FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        sp.Children.Add(new TextBlock { Text = subtitle, Foreground = _secondaryText, FontSize = 10.5, Margin = new Thickness(0, 2, 0, 0) });
+        card.Child = sp;
+        card.MouseLeftButtonUp += (_, _) => onClick();
+        return card;
+    }
+
+    private static bool TryEvaluateMath(string input, out string result)
+    {
+        result = string.Empty;
+        string s = input.Replace(',', '.').Trim();
+        if (s.Length < 3) return false;
+        if (!s.Any(c => c is '+' or '-' or '*' or '/')) return false;
+        if (!s.All(c => char.IsDigit(c) || c is '+' or '-' or '*' or '/' or '(' or ')' or '.' or ' ')) return false;
+        try
+        {
+            var val = new DataTable().Compute(s, null);
+            if (val is null || val is DBNull) return false;
+            double d = Convert.ToDouble(val);
+            if (double.IsNaN(d) || double.IsInfinity(d)) return false;
+            result = d.ToString("G10");
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool LooksLikeUrl(string input)
+    {
+        string s = input.Trim();
+        if (s.Contains(' ')) return false;
+        if (s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || s.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return s.Contains('.') && !s.StartsWith('.') && !s.EndsWith('.') &&
+               Uri.TryCreate("https://" + s, UriKind.Absolute, out var uri) &&
+               uri.Host.Contains('.') && uri.Host.Length >= 4;
+    }
+
+    private void LaunchUrl(string url)
+    {
+        try
+        {
+            string normalized = url.Contains("://", StringComparison.Ordinal) ? url : "https://" + url;
+            Process.Start(new ProcessStartInfo(normalized) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
     private void RebuildGroups()
     {
+        UpdateSpotlightResults();
         GroupsContainer.Children.Clear();
 
         for (int idx = 0; idx < _config.Groups.Count; idx++)
@@ -602,7 +946,7 @@ public partial class DockPanelWindow : Window
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(6.5),
                 Margin = new Thickness(0, 0, 0, 8),
-                AllowDrop = string.IsNullOrWhiteSpace(group.LinkedFolderPath),
+                AllowDrop = true,
                 Tag = group
             };
 
@@ -654,6 +998,34 @@ public partial class DockPanelWindow : Window
                     StartInlineRename(titleHost, nameText, group);
                     e.Handled = true;
                 }
+                else
+                {
+                    _groupDragStartPoint = e.GetPosition(this);
+                    _draggedGroup = group;
+                }
+            };
+            nameText.MouseMove += (_, e) =>
+            {
+                if (e.LeftButton != MouseButtonState.Pressed || _draggedGroup != group)
+                    return;
+                Point pos = e.GetPosition(this);
+                if (Math.Abs(pos.X - _groupDragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                    Math.Abs(pos.Y - _groupDragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+                    return;
+
+                var dragData = new DataObject(InternalGroupDragFormat, group.Id);
+                _isDialogOpen = true;
+                try
+                {
+                    DragDrop.DoDragDrop(nameText, dragData, DragDropEffects.Move);
+                }
+                finally
+                {
+                    _isDialogOpen = false;
+                    _isDraggingOver = false;
+                    _draggedGroup = null;
+                    ScheduleHideIfNeeded();
+                }
             };
             nameText.ContextMenu = BuildGroupContextMenu(group, idx, titleHost, nameText);
             titleHost.Children.Add(nameText);
@@ -702,12 +1074,25 @@ public partial class DockPanelWindow : Window
 
             stack.Children.Add(header);
 
+            if (_pendingRenameGroupId == group.Id)
+            {
+                _pendingRenameGroupId = null;
+                var capHost = titleHost;
+                var capText = nameText;
+                var capGroup = group;
+                Dispatcher.BeginInvoke(() => StartInlineRename(capHost, capText, capGroup), DispatcherPriority.Loaded);
+            }
+
             if (group.IsExpanded || !string.IsNullOrEmpty(_searchQuery))
             {
+                double innerGridW = Math.Max(180, _config.PanelWidth - 52);
+                int iconPxForCols = Math.Clamp(_config.IconSize, 16, 64);
                 Panel itemsPanel = _config.Layout switch
                 {
                     LayoutTheme.List => new StackPanel(),
-                    _ => new WrapPanel { Orientation = Orientation.Horizontal }
+                    LayoutTheme.Compact => new UniformGrid { Columns = Math.Max(3, (int)Math.Floor(innerGridW / (iconPxForCols + 16))) },
+                    LayoutTheme.Tiles => new UniformGrid { Columns = innerGridW >= 320 ? 3 : 2 },
+                    _ => new UniformGrid { Columns = Math.Max(2, (int)Math.Floor(innerGridW / Math.Max(66, iconPxForCols + 36))) }
                 };
 
                 if (items.Count == 0)
@@ -853,7 +1238,9 @@ public partial class DockPanelWindow : Window
 
         var iconImg = new Image
         {
-            Source = IconExtractorService.GetIcon(item.TargetPath, item.IsFolder),
+            Source = (item.IsUrl && FaviconService.LoadImage(item.CustomIconPath ?? FaviconService.GetCachedPath(item.TargetPath)) is ImageSource fav)
+                ? fav
+                : (item.IsUrl ? null : IconExtractorService.GetIcon(item.TargetPath, item.IsFolder)),
             Width = iconPx,
             Height = iconPx,
             Stretch = Stretch.Uniform
@@ -865,8 +1252,8 @@ public partial class DockPanelWindow : Window
         switch (_config.Layout)
         {
             case LayoutTheme.Compact:
-                btn.Width = iconPx + 12;
-                btn.Height = iconPx + 12;
+                btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                btn.Height = iconPx + 14;
                 btn.Content = iconImg;
                 break;
 
@@ -889,35 +1276,39 @@ public partial class DockPanelWindow : Window
                 break;
 
             case LayoutTheme.Tiles:
-                double minTileW = Math.Max(66, iconPx * 1.45 + 34);
-                int tileCols = Math.Max(2, (int)Math.Floor(availableW / minTileW));
-                double tileW = Math.Floor((availableW - tileCols * 4) / tileCols);
-                double tileH = Math.Max(46, iconPx + 26 + labelFontSize);
-                btn.Width = tileW;
-                btn.Height = tileH;
+                btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                btn.VerticalAlignment = VerticalAlignment.Stretch;
+                btn.Margin = new Thickness(3);
+                btn.Padding = new Thickness(6, 9, 6, 8);
+                btn.Background = _isDark
+                    ? new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF))
+                    : new SolidColorBrush(Color.FromArgb(0x18, 0x00, 0x00, 0x00));
+                btn.BorderBrush = _isDark
+                    ? new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF))
+                    : new SolidColorBrush(Color.FromArgb(0x20, 0x00, 0x00, 0x00));
+                btn.BorderThickness = new Thickness(1);
                 var tileStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
                 tileStack.Children.Add(iconImg);
                 tileStack.Children.Add(new TextBlock
                 {
                     Text = item.Name,
                     Foreground = _primaryText,
-                    FontSize = labelFontSize,
+                    FontSize = Math.Clamp(iconPx * 0.33, 9.5, 11.5),
+                    FontWeight = FontWeights.Medium,
                     TextAlignment = TextAlignment.Center,
-                    Margin = new Thickness(0, 3, 0, 0),
-                    MaxWidth = Math.Max(36, tileW - 10),
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxHeight = 32,
+                    Margin = new Thickness(0, 5, 0, 0),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
                 btn.Content = tileStack;
                 break;
 
-            default: // Grid
-                double minCellW = Math.Max(50, iconPx + 26);
-                int gridCols = Math.Max(2, (int)Math.Floor(availableW / minCellW));
-                double cellW = Math.Floor((availableW - gridCols * 4) / gridCols);
-                double cellH = Math.Max(42, iconPx + 20 + labelFontSize);
-                btn.Width = cellW;
-                btn.Height = cellH;
-                var gridStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            default: // Grid (равномерные колонки + подпись до 2 строк)
+                btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                btn.VerticalAlignment = VerticalAlignment.Top;
+                btn.Padding = new Thickness(3, 5, 3, 5);
+                var gridStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top };
                 gridStack.Children.Add(iconImg);
                 gridStack.Children.Add(new TextBlock
                 {
@@ -925,17 +1316,22 @@ public partial class DockPanelWindow : Window
                     Foreground = _primaryText,
                     FontSize = labelFontSize,
                     TextAlignment = TextAlignment.Center,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxHeight = Math.Max(26, labelFontSize * 2.8),
                     Margin = new Thickness(0, 3, 0, 0),
-                    MaxWidth = Math.Max(32, cellW - 8),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
                 btn.Content = gridStack;
                 break;
         }
 
-        btn.MouseEnter += (_, _) => btn.Background = _cardHover;
-        btn.MouseLeave += (_, _) => btn.Background = _config.Layout == LayoutTheme.Tiles ? _cardHover : Brushes.Transparent;
-        btn.Click += (_, _) => LaunchPath(item.TargetPath, item.Arguments, item);
+                btn.MouseEnter += (_, _) => btn.Background = _cardHover;
+        btn.MouseLeave += (_, _) => btn.Background = _config.Layout == LayoutTheme.Tiles
+            ? (_isDark
+                ? new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF))
+                : new SolidColorBrush(Color.FromArgb(0x18, 0x00, 0x00, 0x00)))
+            : Brushes.Transparent;
+        btn.Click += (_, _) => { if (item.IsUrl) LaunchUrl(item.TargetPath); else LaunchPath(item.TargetPath, item.Arguments, item); };
 
         if (!isLiveFolderItem)
         {
@@ -974,8 +1370,15 @@ public partial class DockPanelWindow : Window
 
         var ctx = new ContextMenu();
         var openItem = new MenuItem { Header = "Открыть" };
-        openItem.Click += (_, _) => LaunchPath(item.TargetPath, item.Arguments, item);
+        openItem.Click += (_, _) => { if (item.IsUrl) LaunchUrl(item.TargetPath); else LaunchPath(item.TargetPath, item.Arguments, item); };
         ctx.Items.Add(openItem);
+
+        if (!item.IsFolder && !item.IsUrl)
+        {
+            var runAdminItem = new MenuItem { Header = "Запустить от имени администратора" };
+            runAdminItem.Click += (_, _) => LaunchAsAdmin(item.TargetPath, item.Arguments);
+            ctx.Items.Add(runAdminItem);
+        }
 
         var revealItem = new MenuItem { Header = "Показать в проводнике" };
         revealItem.Click += (_, _) => RevealInExplorer(item.TargetPath);
@@ -1034,6 +1437,35 @@ public partial class DockPanelWindow : Window
             var addItem = new MenuItem { Header = "Добавить приложение / папку..." };
             addItem.Click += (_, _) => OpenAppPickerForGroup(group);
             menu.Items.Add(addItem);
+
+            var addUrlItem = new MenuItem { Header = "Добавить сайт (URL)..." };
+            addUrlItem.Click += async (_, _) =>
+            {
+                string? rawUrl = PromptText("Добавить сайт", "Адрес сайта (например, github.com):", string.Empty);
+                if (string.IsNullOrWhiteSpace(rawUrl)) return;
+                string fullUrl = rawUrl.Trim().Contains("://", StringComparison.Ordinal) ? rawUrl.Trim() : "https://" + rawUrl.Trim();
+                string defaultName = Uri.TryCreate(fullUrl, UriKind.Absolute, out var u) ? u.Host.Replace("www.", "") : fullUrl;
+                var urlItem = new ShortcutItem
+                {
+                    Name = defaultName,
+                    TargetPath = fullUrl,
+                    IsUrl = true,
+                    IconKey = "globe"
+                };
+                group.Items.Add(urlItem);
+                group.IsExpanded = true;
+                ConfigService.Save(_config);
+                RebuildGroups();
+
+                string? cached = await FaviconService.DownloadAndCacheAsync(fullUrl);
+                if (!string.IsNullOrWhiteSpace(cached))
+                {
+                    urlItem.CustomIconPath = cached;
+                    ConfigService.Save(_config);
+                    RebuildGroups();
+                }
+            };
+            menu.Items.Add(addUrlItem);
 
             var linkItem = new MenuItem { Header = "Привязать папку (live-синхронизация)..." };
             linkItem.Click += (_, _) =>
@@ -1284,15 +1716,34 @@ public partial class DockPanelWindow : Window
         catch { }
     }
 
+
+    private void LaunchAsAdmin(string path, string arguments = "")
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = path,
+                Arguments = arguments ?? string.Empty,
+                WorkingDirectory = Path.GetDirectoryName(path) ?? string.Empty,
+                Verb = "runas",
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
     private void AddGroup_Click(object sender, RoutedEventArgs e)
     {
         int num = _config.Groups.Count + 1;
-        _config.Groups.Add(new ShortcutGroup
+        var newGroup = new ShortcutGroup
         {
             Name = $"Группа {num}",
             IconKey = "folder",
             IsExpanded = true
-        });
+        };
+        _config.Groups.Add(newGroup);
+        _pendingRenameGroupId = newGroup.Id;
         ConfigService.Save(_config);
         RebuildGroups();
     }
@@ -1350,9 +1801,19 @@ public partial class DockPanelWindow : Window
         _isDraggingOver = true;
         _hideTimer.Stop();
 
-        if (sender is Border border && border.Tag is ShortcutGroup g && string.IsNullOrWhiteSpace(g.LinkedFolderPath))
+        if (sender is Border border && border.Tag is ShortcutGroup g)
         {
-            if (e.Data.GetDataPresent(InternalDragFormat) && _draggedItem is not null && _draggedFromGroup != g)
+            if (e.Data.GetDataPresent(InternalGroupDragFormat) && _draggedGroup is not null && _draggedGroup != g)
+            {
+                e.Effects = DragDropEffects.Move;
+                if (!ReferenceEquals(border.BorderBrush, _accentBrush))
+                    border.BorderBrush = _accentBrush;
+            }
+            else if (!string.IsNullOrWhiteSpace(g.LinkedFolderPath))
+            {
+                e.Effects = DragDropEffects.None;
+            }
+            else if (e.Data.GetDataPresent(InternalDragFormat) && _draggedItem is not null && _draggedFromGroup != g)
             {
                 e.Effects = DragDropEffects.Move;
                 if (!ReferenceEquals(border.BorderBrush, _accentBrush))
@@ -1392,6 +1853,24 @@ public partial class DockPanelWindow : Window
         _isDraggingOver = false;
         if (sender is not Border border || border.Tag is not ShortcutGroup group) return;
         border.BorderBrush = Brushes.Transparent;
+
+        // Перетаскивание самой группы мышью
+        if (e.Data.GetDataPresent(InternalGroupDragFormat) && _draggedGroup is not null && _draggedGroup != group)
+        {
+            int fromIdx = _config.Groups.IndexOf(_draggedGroup);
+            int toIdx = _config.Groups.IndexOf(group);
+            if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx)
+            {
+                var moved = _config.Groups[fromIdx];
+                _config.Groups.RemoveAt(fromIdx);
+                _config.Groups.Insert(toIdx, moved);
+                ConfigService.Save(_config);
+                RebuildGroups();
+            }
+            _draggedGroup = null;
+            e.Handled = true;
+            return;
+        }
 
         if (!string.IsNullOrWhiteSpace(group.LinkedFolderPath)) return;
 
@@ -1454,6 +1933,7 @@ public partial class DockPanelWindow : Window
     {
         _hideTimer.Stop();
         _autoHideWatchdogTimer.Stop();
+        _statusTimer.Stop();
         _watcherDebounceTimer.Stop();
         _themeChangeDebounceTimer.Stop();
         _fullscreenMonitorTimer.Stop();
@@ -1487,6 +1967,17 @@ public partial class DockPanelWindow : Window
             Process.Start(new ProcessStartInfo("explorer.exe", "shell:MyComputerFolder") { UseShellExecute = true });
         }
         catch { }
+    }
+
+
+    private void UpdateTrashBadge()
+    {
+        if (TrashText is null || TrashDropBorder is null) return;
+        long count = Win11Interop.GetRecycleBinItemCount();
+        TrashText.Text = count > 0 ? $"Корзина ({count})" : "Корзина";
+        TrashDropBorder.Background = count > 0
+            ? new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0x6B, 0x6B))
+            : new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0x6B, 0x6B));
     }
 
     private void TrashMenu_Opened(object sender, RoutedEventArgs e)
@@ -1551,6 +2042,7 @@ public partial class DockPanelWindow : Window
                 if (File.Exists(path) || Directory.Exists(path))
                     Win11Interop.SendToRecycleBin(path);
             }
+            UpdateTrashBadge();
             e.Handled = true;
         }
     }
@@ -1578,8 +2070,8 @@ public partial class DockPanelWindow : Window
         finally
         {
             _isDialogOpen = false;
-            if (!_config.IsPinned && !_isSettingsPreviewActive && !IsMouseOver)
-                _hideTimer.Start();
+            UpdateTrashBadge();
+            ScheduleHideIfNeeded();
         }
     }
 }
