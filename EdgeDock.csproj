@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>EdgeDock</AssemblyName>
     <RootNamespace>EdgeDock</RootNamespace>
-    <Version>3.7.0</Version>
+    <Version>3.7.1</Version>
     <Company>Fedyaevas.com</Company>
     <Product>EdgeDock</Product>
     <Copyright>Copyright (c) 2026 Fedyaevas.com</Copyright>

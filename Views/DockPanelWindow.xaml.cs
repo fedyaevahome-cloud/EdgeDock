@@ -417,6 +417,7 @@ public partial class DockPanelWindow : Window
     }
 
     private bool _isHiding;
+    private bool _forceHiding;
 
     public void ShowPanel()
     {
@@ -431,6 +432,7 @@ public partial class DockPanelWindow : Window
         }
 
         _isHiding = false;
+        _forceHiding = false;
         PositionPanel();
 
         double offset = _config.Edge == DockEdge.Left ? -34 : 34;
@@ -451,19 +453,21 @@ public partial class DockPanelWindow : Window
         PanelShown?.Invoke();
     }
 
-    public void HidePanel()
+    public void HidePanel(bool force = false)
     {
-        if (!IsVisible || _isSettingsPreviewActive || _isHiding) return;
+        if (!IsVisible || (!force && _isSettingsPreviewActive) || _isHiding) return;
         _isHiding = true;
+        _forceHiding = force;
 
         double offset = _config.Edge == DockEdge.Left ? -28 : 28;
         var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
         var fade = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease };
         fade.Completed += (_, _) =>
         {
-            if (_isHiding && !_isSettingsPreviewActive)
+            if (_isHiding && (_forceHiding || !_isSettingsPreviewActive))
             {
                 _isHiding = false;
+                _forceHiding = false;
                 Hide();
                 _autoHideWatchdogTimer.Stop();
                 _statusTimer.Stop();
@@ -2092,8 +2096,7 @@ public partial class DockPanelWindow : Window
 
     private void Hide_Click(object sender, RoutedEventArgs e)
     {
-        if (!_isSettingsPreviewActive)
-            HidePanel();
+        HidePanel(force: true);
     }
 
     private void Window_DragEnter(object sender, DragEventArgs e)
