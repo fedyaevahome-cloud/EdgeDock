@@ -24,13 +24,15 @@ public partial class AppPickerWindow : Window
 
     private readonly CancellationTokenSource _cts = new();
     private List<SelectableApp> _allApps = new();
-    private string _activeCategory = "Все";
+    private readonly string _allCategoryLabel = LocalizationService.T("Все", "All");
+    private string _activeCategory = LocalizationService.T("Все", "All");
 
     public List<ShortcutItem> SelectedItems { get; } = new();
 
     public AppPickerWindow()
     {
         InitializeComponent();
+        ApplyLocalization();
         SourceInitialized += (_, _) => Win11Interop.ApplyWindows11Style(this, isDark: true, useAcrylic: false);
         Loaded += async (_, _) => await LoadAppsAsync();
         Closed += (_, _) =>
@@ -38,6 +40,19 @@ public partial class AppPickerWindow : Window
             _cts.Cancel();
             _cts.Dispose();
         };
+    }
+
+    private void ApplyLocalization()
+    {
+        Title = LocalizationService.T("Добавить приложения", "Add Applications");
+        HeaderTitleText.Text = LocalizationService.T("Установленные приложения", "Installed Applications");
+        SummaryText.Text = LocalizationService.T("Сканирование программ...", "Scanning applications...");
+        SearchPlaceholder.Text = LocalizationService.T("Поиск по названию...", "Search by name...");
+        PickFolderBtn.Content = LocalizationService.T("Папка...", "Folder...");
+        StatusText.Text = LocalizationService.T("Сканирование установленных приложений...", "Scanning installed applications...");
+        PickFileBtn.Content = LocalizationService.T("Выбрать файл (.exe / .lnk)...", "Browse file (.exe / .lnk)...");
+        CancelBtn.Content = LocalizationService.T("Отмена", "Cancel");
+        AddButton.Content = LocalizationService.T("Добавить", "Add");
     }
 
     private async System.Threading.Tasks.Task LoadAppsAsync()
@@ -60,19 +75,19 @@ public partial class AppPickerWindow : Window
 
             StatusText.Visibility = _allApps.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             if (_allApps.Count == 0)
-                StatusText.Text = "Приложения не найдены.";
+                StatusText.Text = LocalizationService.T("Приложения не найдены.", "No applications found.");
         }
         catch
         {
             if (!_cts.IsCancellationRequested)
-                StatusText.Text = "Не удалось просканировать приложения.";
+                StatusText.Text = LocalizationService.T("Не удалось просканировать приложения.", "Failed to scan applications.");
         }
     }
 
     private void BuildCategoryChips()
     {
         CategoryPanel.Children.Clear();
-        var cats = new List<string> { "Все" };
+        var cats = new List<string> { _allCategoryLabel };
         cats.AddRange(_allApps.Select(a => a.Category).Distinct().OrderBy(c => c));
 
         foreach (string cat in cats)
@@ -125,7 +140,7 @@ public partial class AppPickerWindow : Window
 
         IEnumerable<SelectableApp> query = _allApps;
 
-        if (!string.Equals(_activeCategory, "Все", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(_activeCategory, _allCategoryLabel, StringComparison.OrdinalIgnoreCase))
             query = query.Where(a => string.Equals(a.Category, _activeCategory, StringComparison.OrdinalIgnoreCase));
 
         if (!string.IsNullOrEmpty(q))
@@ -139,8 +154,12 @@ public partial class AppPickerWindow : Window
     private void UpdateSummary(int shownCount)
     {
         int selectedCount = _allApps.Count(a => a.IsSelected);
-        SummaryText.Text = $"Показано: {shownCount} из {_allApps.Count} • Выбрано: {selectedCount}";
-        AddButton.Content = selectedCount > 0 ? $"Добавить ({selectedCount})" : "Добавить";
+        SummaryText.Text = LocalizationService.T(
+            $"Показано: {shownCount} из {_allApps.Count} • Выбрано: {selectedCount}",
+            $"Showing: {shownCount} of {_allApps.Count} • Selected: {selectedCount}");
+        AddButton.Content = selectedCount > 0
+            ? LocalizationService.T($"Добавить ({selectedCount})", $"Add ({selectedCount})")
+            : LocalizationService.T("Добавить", "Add");
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
@@ -157,8 +176,10 @@ public partial class AppPickerWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Выберите приложение или ярлык",
-            Filter = "Приложения и ярлыки (*.exe;*.lnk;*.url)|*.exe;*.lnk;*.url|Все файлы (*.*)|*.*",
+            Title = LocalizationService.T("Выберите приложение или ярлык", "Select an application or shortcut"),
+            Filter = LocalizationService.T(
+                "Приложения и ярлыки (*.exe;*.lnk;*.url)|*.exe;*.lnk;*.url|Все файлы (*.*)|*.*",
+                "Apps & Shortcuts (*.exe;*.lnk;*.url)|*.exe;*.lnk;*.url|All files (*.*)|*.*"),
             Multiselect = true
         };
 
@@ -182,7 +203,7 @@ public partial class AppPickerWindow : Window
     {
         var dialog = new OpenFolderDialog
         {
-            Title = "Выберите папку для быстрого доступа"
+            Title = LocalizationService.T("Выберите папку для быстрого доступа", "Select a folder for quick access")
         };
 
         if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName))

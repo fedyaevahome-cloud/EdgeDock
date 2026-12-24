@@ -31,6 +31,27 @@ public static class IconPackService
 
     public static IReadOnlyList<IconOption> All => Icons;
 
+    public static string GetLocalizedLabel(string key) => key.ToLowerInvariant() switch
+    {
+        "folder" => LocalizationService.T("Папка", "Folder"),
+        "gamepad" => LocalizationService.T("Игры", "Games"),
+        "briefcase" => LocalizationService.T("Работа", "Work"),
+        "code" => LocalizationService.T("Код", "Code"),
+        "media" => LocalizationService.T("Медиа", "Media"),
+        "music" => LocalizationService.T("Музыка", "Music"),
+        "globe" => LocalizationService.T("Интернет", "Web"),
+        "tools" => LocalizationService.T("Утилиты", "Tools"),
+        "terminal" => LocalizationService.T("Терминал", "Terminal"),
+        "star" => LocalizationService.T("Избранное", "Favorites"),
+        "shield" => LocalizationService.T("Защита", "Security"),
+        "rocket" => LocalizationService.T("Быстро", "Quick"),
+        "camera" => LocalizationService.T("Фото", "Photo"),
+        "chat" => LocalizationService.T("Общение", "Chat"),
+        "palette" => LocalizationService.T("Дизайн", "Design"),
+        "book" => LocalizationService.T("Чтение", "Reading"),
+        _ => key
+    };
+
     public static Geometry GetGeometry(string? key)
     {
         string safeKey = string.IsNullOrWhiteSpace(key) ? "folder" : key;

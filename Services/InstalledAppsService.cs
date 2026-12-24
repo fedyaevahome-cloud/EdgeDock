@@ -174,30 +174,30 @@ public static class InstalledAppsService
         if (s.Contains("steam") || s.Contains("epic") || s.Contains("gog") || s.Contains("ubisoft") ||
             s.Contains("battle.net") || s.Contains("ea ") || s.Contains("game") || s.Contains("игр") ||
             s.Contains("riot") || s.Contains("minecraft") || s.Contains("xbox"))
-            return "Игры";
+            return LocalizationService.T("Игры", "Games");
 
         if (s.Contains("chrome") || s.Contains("firefox") || s.Contains("edge") || s.Contains("opera") ||
             s.Contains("brave") || s.Contains("yandex") || s.Contains("vivaldi") || s.Contains("browser") ||
             s.Contains("telegram") || s.Contains("discord") || s.Contains("whatsapp") || s.Contains("slack") ||
             s.Contains("zoom") || s.Contains("skype") || s.Contains("teams"))
-            return "Сеть и общение";
+            return LocalizationService.T("Сеть и общение", "Web & Chat");
 
         if (s.Contains("vlc") || s.Contains("spotify") || s.Contains("music") || s.Contains("obs") ||
             s.Contains("player") || s.Contains("video") || s.Contains("audio") || s.Contains("photoshop") ||
             s.Contains("blender") || s.Contains("gimp") || s.Contains("figma") || s.Contains("premiere") ||
             s.Contains("capcut") || s.Contains("audacity"))
-            return "Медиа и дизайн";
+            return LocalizationService.T("Медиа и дизайн", "Media & Design");
 
         if (s.Contains("code") || s.Contains("git") || s.Contains("docker") || s.Contains("rider") ||
             s.Contains("pycharm") || s.Contains("intellij") || s.Contains("postman") || s.Contains("notepad++") ||
             s.Contains("sublime") || s.Contains("terminal") || s.Contains("putty") || s.Contains("winscp"))
-            return "Разработка";
+            return LocalizationService.T("Разработка", "Development");
 
         if (s.Contains("word") || s.Contains("excel") || s.Contains("powerpoint") || s.Contains("outlook") ||
             s.Contains("onenote") || s.Contains("libreoffice") || s.Contains("notion") || s.Contains("obsidian") ||
             s.Contains("adobe acrobat") || s.Contains("foxit") || s.Contains("pdf"))
-            return "Офис";
+            return LocalizationService.T("Офис", "Office");
 
-        return "Программы";
+        return LocalizationService.T("Программы", "Apps");
     }
 }

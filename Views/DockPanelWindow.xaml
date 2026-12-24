@@ -129,6 +129,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="🔍" FontSize="11" Opacity="0.7" VerticalAlignment="Center" Margin="0,0,6,0"/>
                     <TextBox x:Name="SearchBox"
@@ -148,6 +149,16 @@
                                Foreground="#80FFFFFF"
                                VerticalAlignment="Center"
                                IsHitTestVisible="False"/>
+                    <Button x:Name="SearchClearBtn"
+                            Grid.Column="2"
+                            Style="{StaticResource FluentIconButton}"
+                            Content="✕"
+                            FontSize="9.5"
+                            Width="18" Height="18"
+                            Foreground="#B0FFFFFF"
+                            Visibility="Collapsed"
+                            ToolTip="Очистить поиск"
+                            Click="SearchClear_Click"/>
                 </Grid>
             </Border>
 
@@ -206,9 +217,9 @@
                         MouseLeftButtonUp="Trash_LeftClick">
                     <Border.ContextMenu>
                         <ContextMenu Opened="TrashMenu_Opened" Closed="TrashMenu_Closed">
-                            <MenuItem Header="Открыть корзину" Click="TrashOpen_Click"/>
+                            <MenuItem x:Name="TrashOpenMenuItem" Header="Открыть корзину" Click="TrashOpen_Click"/>
                             <Separator/>
-                            <MenuItem Header="Очистить корзину" Click="TrashEmpty_Click"/>
+                            <MenuItem x:Name="TrashEmptyMenuItem" Header="Очистить корзину" Click="TrashEmpty_Click"/>
                         </ContextMenu>
                     </Border.ContextMenu>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -243,6 +254,7 @@
                           HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                     <StackPanel x:Name="SpotlightContainer"/>
+                    <StackPanel x:Name="DrivesContainer"/>
                     <StackPanel x:Name="GroupsContainer"/>
                 </StackPanel>
             </ScrollViewer>
@@ -251,14 +263,29 @@
             <Border x:Name="StatusBarBorder"
                     Grid.Row="5"
                     Margin="0,8,0,0"
-                    Padding="10,5"
-                    CornerRadius="8"
+                    Padding="10,6"
+                    CornerRadius="9"
                     Background="#18FFFFFF"
                     BorderBrush="#1EFFFFFF"
                     BorderThickness="1">
                 <Grid>
-                    <TextBlock x:Name="StatusCpuText" Text="CPU: --%" FontSize="11" Foreground="#C8FFFFFF" HorizontalAlignment="Left"/>
-                    <TextBlock x:Name="StatusRamText" Text="RAM: --%" FontSize="11" Foreground="#C8FFFFFF" HorizontalAlignment="Right"/>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock x:Name="StatusCpuText" Text="CPU: --%" FontSize="10.5" Foreground="#C8FFFFFF" Margin="0,0,0,3"/>
+                        <Border Height="3.5" CornerRadius="2" Background="#24FFFFFF" ClipToBounds="True">
+                            <Border x:Name="StatusCpuFill" HorizontalAlignment="Left" Width="0" CornerRadius="2" Background="#60CDFF"/>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock x:Name="StatusRamText" Text="RAM: --%" FontSize="10.5" Foreground="#C8FFFFFF" Margin="0,0,0,3"/>
+                        <Border Height="3.5" CornerRadius="2" Background="#24FFFFFF" ClipToBounds="True">
+                            <Border x:Name="StatusRamFill" HorizontalAlignment="Left" Width="0" CornerRadius="2" Background="#60CDFF"/>
+                        </Border>
+                    </StackPanel>
                 </Grid>
             </Border>
 

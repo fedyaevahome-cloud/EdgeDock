@@ -457,7 +457,7 @@ public static class Win11Interop
         return luminance > 0.56 ? Color.FromRgb(0x11, 0x11, 0x13) : Colors.White;
     }
 
-    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    [StructLayout(LayoutKind.Sequential)]
     private struct SHQUERYRBINFO
     {
         public int cbSize;
@@ -548,8 +548,8 @@ public static class Win11Interop
                         Math.Max(200, (mi.rcWork.Bottom - mi.rcWork.Top) / scaleY));
 
                     string label = isPrimary
-                        ? $"Монитор {idx} (Основной)"
-                        : $"Монитор {idx}";
+                        ? LocalizationService.T($"Монитор {idx} (Основной)", $"Monitor {idx} (Primary)")
+                        : LocalizationService.T($"Монитор {idx}", $"Monitor {idx}");
 
                     list.Add(new MonitorInfoDto
                     {
@@ -570,7 +570,7 @@ public static class Win11Interop
             list.Add(new MonitorInfoDto
             {
                 DeviceName = string.Empty,
-                FriendlyName = "Основной монитор",
+                FriendlyName = LocalizationService.T("Основной монитор", "Primary Monitor"),
                 IsPrimary = true,
                 WorkAreaDip = SystemParameters.WorkArea
             });
@@ -657,5 +657,30 @@ public static class Win11Interop
         catch { }
 
         return (cpu, ram);
+    }
+
+    /// <summary>
+    /// Безопасно извлекает съёмный USB-накопитель через системную команду Windows Shell.
+    /// </summary>
+    public static bool TryEjectDrive(string rootPath)
+    {
+        if (string.IsNullOrWhiteSpace(rootPath)) return false;
+        try
+        {
+            string letter = rootPath.TrimEnd('\\');
+            var shellType = Type.GetTypeFromProgID("Shell.Application");
+            if (shellType is null) return false;
+            dynamic? shell = Activator.CreateInstance(shellType);
+            if (shell is null) return false;
+            dynamic? folder = shell.Namespace(17); // ssfDRIVES (Этот компьютер)
+            dynamic? item = folder?.ParseName(letter);
+            if (item is null) return false;
+            item.InvokeVerb("Eject");
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

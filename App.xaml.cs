@@ -35,6 +35,7 @@ public partial class App : Application
         };
 
         _config = ConfigService.Load();
+        LocalizationService.Apply(_config.Language);
 
         _dockWindow = new DockPanelWindow(_config, OpenSettings, ExitApplication);
         _triggerWindow = new EdgeTriggerWindow(_config, () => _dockWindow.ShowPanel());
@@ -85,9 +86,11 @@ public partial class App : Application
                 onApplyAndSave: updated =>
                 {
                     _config = updated;
+                    LocalizationService.Apply(_config.Language);
                     ConfigService.Save(_config);
                     AutoStartService.SetEnabled(_config.StartWithWindows);
                     _hotkeyService?.SetEnabled(_config.EnableGlobalHotkey);
+                    _trayIcon?.UpdateLanguage();
                     _triggerWindow?.UpdateConfig(_config);
                     _dockWindow?.ApplyConfig(_config);
                 },
@@ -112,7 +115,7 @@ public partial class App : Application
             _settingsWindow = null;
             _triggerWindow?.SetPreviewMode(false);
             _dockWindow?.SetSettingsPreviewActive(false);
-            MessageBox.Show($"Не удалось открыть настройки:\n{ex.Message}", "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(LocalizationService.T($"Не удалось открыть настройки:\n{ex.Message}", $"Failed to open Settings:\n{ex.Message}"), "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 

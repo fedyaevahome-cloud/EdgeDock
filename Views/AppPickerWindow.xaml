@@ -111,7 +111,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Margin="0,0,0,12">
-            <TextBlock Text="Установленные приложения" FontSize="19" FontWeight="SemiBold"/>
+            <TextBlock x:Name="HeaderTitleText" Text="Установленные приложения" FontSize="19" FontWeight="SemiBold"/>
             <TextBlock x:Name="SummaryText"
                        Text="Сканирование программ..."
                        FontSize="11.5"
@@ -167,7 +167,8 @@
                 </Grid>
             </Border>
 
-            <Button Grid.Column="1"
+            <Button x:Name="PickFolderBtn"
+                    Grid.Column="1"
                     Style="{StaticResource PillButton}"
                     Content="Папка..."
                     Margin="8,0,0,0"
@@ -260,11 +261,13 @@
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <Button Style="{StaticResource PillButton}"
+            <Button x:Name="PickFileBtn"
+                    Style="{StaticResource PillButton}"
                     Content="Выбрать файл (.exe / .lnk)..."
                     HorizontalAlignment="Left"
                     Click="PickFile_Click"/>
-            <Button Grid.Column="1"
+            <Button x:Name="CancelBtn"
+                    Grid.Column="1"
                     Style="{StaticResource PillButton}"
                     Content="Отмена"
                     Margin="8,0,8,0"

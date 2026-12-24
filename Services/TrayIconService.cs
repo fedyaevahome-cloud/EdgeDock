@@ -16,6 +16,7 @@ public sealed class TrayIconService : IDisposable
     private const int WM_RBUTTONUP = 0x0205;
 
     private const uint NIM_ADD = 0x00000000;
+    private const uint NIM_MODIFY = 0x00000001;
     private const uint NIM_DELETE = 0x00000002;
     private const uint NIF_MESSAGE = 0x00000001;
     private const uint NIF_ICON = 0x00000002;
@@ -116,10 +117,18 @@ public sealed class TrayIconService : IDisposable
             uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP,
             uCallbackMessage = WM_TRAYICON,
             hIcon = iconHandle,
-            szTip = "EdgeDock — Панель быстрого доступа"
+            szTip = LocalizationService.T("EdgeDock — Панель быстрого доступа", "EdgeDock — Quick Access Panel")
         };
 
         Shell_NotifyIcon(NIM_ADD, ref _nid);
+    }
+
+    public void UpdateLanguage()
+    {
+        if (_disposed) return;
+        _nid.uFlags = NIF_TIP;
+        _nid.szTip = LocalizationService.T("EdgeDock — Панель быстрого доступа", "EdgeDock — Quick Access Panel");
+        Shell_NotifyIcon(NIM_MODIFY, ref _nid);
     }
 
     private IntPtr LoadOwnTrayIcon()
@@ -182,10 +191,10 @@ public sealed class TrayIconService : IDisposable
 
         try
         {
-            AppendMenu(menu, MF_STRING, CMD_OPEN, "Открыть панель");
-            AppendMenu(menu, MF_STRING, CMD_SETTINGS, "Настройки...");
+            AppendMenu(menu, MF_STRING, CMD_OPEN, LocalizationService.T("Открыть панель", "Open Panel"));
+            AppendMenu(menu, MF_STRING, CMD_SETTINGS, LocalizationService.T("Настройки...", "Settings..."));
             AppendMenu(menu, MF_SEPARATOR, 0, string.Empty);
-            AppendMenu(menu, MF_STRING, CMD_EXIT, "Выход");
+            AppendMenu(menu, MF_STRING, CMD_EXIT, LocalizationService.T("Выход", "Exit"));
 
             GetCursorPos(out POINT pt);
             SetForegroundWindow(hwnd);

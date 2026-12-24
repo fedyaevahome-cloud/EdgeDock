@@ -33,6 +33,13 @@ public enum GlassStyle
     SimpleAlpha
 }
 
+public enum AppLanguage
+{
+    System,
+    Russian,
+    English
+}
+
 public sealed class ShortcutItem
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -80,6 +87,9 @@ public sealed class AppConfig
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public GlassStyle GlassStyle { get; set; } = GlassStyle.FrostedBlur;
 
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public AppLanguage Language { get; set; } = AppLanguage.System;
+
     public double Opacity { get; set; } = 0.55;
     public int PanelWidth { get; set; } = 330;
     public int IconSize { get; set; } = 32;
@@ -88,6 +98,7 @@ public sealed class AppConfig
     public bool EnableGlobalHotkey { get; set; } = true;
     public bool ShowSearchBar { get; set; } = true;
     public bool ShowStatusBar { get; set; } = true;
+    public bool ShowDrivesSection { get; set; } = true;
     public bool IgnoreFullscreenApps { get; set; } = true;
     public bool IsPinned { get; set; }
     public int AutoHideDelayMs { get; set; } = 450;
@@ -113,7 +124,7 @@ public sealed class AppConfig
             var defaultProfile = new DockProfile
             {
                 Id = "default",
-                Name = "Основной",
+                Name = Services.LocalizationService.T("Основной", "Main"),
                 Groups = Groups
             };
             Profiles.Add(defaultProfile);
@@ -156,28 +167,28 @@ public sealed class AppConfig
         {
             new()
             {
-                Name = "Игры",
+                Name = Services.LocalizationService.T("Игры", "Games"),
                 IconKey = "gamepad",
                 IsExpanded = true,
                 Items = new List<ShortcutItem>()
             },
             new()
             {
-                Name = "Работа",
+                Name = Services.LocalizationService.T("Работа", "Work"),
                 IconKey = "briefcase",
                 IsExpanded = true,
                 Items = new List<ShortcutItem>()
             },
             new()
             {
-                Name = "Папки",
+                Name = Services.LocalizationService.T("Папки", "Folders"),
                 IconKey = "folder",
                 IsExpanded = true,
                 Items = new List<ShortcutItem>
                 {
                     new()
                     {
-                        Name = "Загрузки",
+                        Name = Services.LocalizationService.T("Загрузки", "Downloads"),
                         TargetPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + @"\Downloads",
                         IsFolder = true,
                         IconKey = "folder"
@@ -194,6 +205,7 @@ public sealed class AppConfig
             CustomColorHex = "#202020",
             AccentColorHex = "#60CDFF",
             GlassStyle = GlassStyle.FrostedBlur,
+            Language = AppLanguage.System,
             Opacity = 0.55,
             PanelWidth = 330,
             IconSize = 32,
@@ -202,6 +214,7 @@ public sealed class AppConfig
             EnableGlobalHotkey = true,
             ShowSearchBar = true,
             ShowStatusBar = true,
+            ShowDrivesSection = true,
             IgnoreFullscreenApps = true,
             IsPinned = false,
             AutoHideDelayMs = 450,
@@ -213,9 +226,9 @@ public sealed class AppConfig
             ActiveProfileId = "default",
             Profiles = new List<DockProfile>
             {
-                new() { Id = "default", Name = "Основной", Groups = groups },
-                new() { Id = "dev", Name = "Dev", Groups = new() { new() { Name = "Проекты", IconKey = "code", IsExpanded = true } } },
-                new() { Id = "gaming", Name = "Gaming", Groups = new() { new() { Name = "Лаунчеры", IconKey = "gamepad", IsExpanded = true } } }
+                new() { Id = "default", Name = Services.LocalizationService.T("Основной", "Main"), Groups = groups },
+                new() { Id = "dev", Name = "Dev", Groups = new() { new() { Name = Services.LocalizationService.T("Проекты", "Projects"), IconKey = "code", IsExpanded = true } } },
+                new() { Id = "gaming", Name = "Gaming", Groups = new() { new() { Name = Services.LocalizationService.T("Лаунчеры", "Launchers"), IconKey = "gamepad", IsExpanded = true } } }
             },
             Groups = groups
         };

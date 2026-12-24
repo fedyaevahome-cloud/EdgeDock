@@ -1,6 +1,6 @@
 ; Inno Setup Script for EdgeDock (Windows 11)
 #define MyAppName "EdgeDock"
-#define MyAppVersion "3.4.1"
+#define MyAppVersion "3.7.0"
 #define MyAppPublisher "Fedyaevas.com"
 #define MyAppURL "https://github.com/fedyaevahome-cloud/EdgeDock"
 #define MyAppExeName "EdgeDock.exe"
@@ -24,6 +24,8 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
+CloseApplications=force
+RestartApplications=yes
 
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
@@ -45,3 +47,4 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Запустить EdgeDock"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--minimized"; Flags: nowait runasoriginaluser; Check: WizardSilent

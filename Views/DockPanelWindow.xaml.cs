@@ -35,6 +35,8 @@ public partial class DockPanelWindow : Window
     private const int WM_SETTINGCHANGE = 0x001A;
     private const int WM_THEMECHANGED = 0x031A;
     private const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
+    private const int WM_DEVICECHANGE = 0x0219;
+    private bool _drivesExpanded = true;
 
     private bool _allowClose;
     private bool _isDialogOpen;
@@ -249,6 +251,10 @@ public partial class DockPanelWindow : Window
         {
             ScheduleThemeRefresh();
         }
+        else if (msg == WM_DEVICECHANGE && _config.ShowDrivesSection)
+        {
+            Dispatcher.BeginInvoke(RebuildDrivesSection);
+        }
         return IntPtr.Zero;
     }
 
@@ -344,6 +350,7 @@ public partial class DockPanelWindow : Window
         SettingsBtn.Foreground = _primaryText;
         HideBtn.Foreground = _primaryText;
         SearchBorder.Visibility = _config.ShowSearchBar ? Visibility.Visible : Visibility.Collapsed;
+        ApplyLocalization();
         UpdatePinVisual();
         UpdateTrashBadge();
 
@@ -357,14 +364,44 @@ public partial class DockPanelWindow : Window
         RebuildGroups();
     }
 
+    private void ApplyLocalization()
+    {
+        PanelIconButton.ToolTip = LocalizationService.T(
+            "Нажмите, чтобы выбрать тему расположения приложений",
+            "Click to choose app layout theme");
+        AddGroupBtn.ToolTip = LocalizationService.T(
+            "Создать новую группу / папку",
+            "Create a new group / folder");
+        SettingsBtn.ToolTip = LocalizationService.T("Настройки", "Settings");
+        HideBtn.ToolTip = LocalizationService.T("Скрыть панель (Esc)", "Hide panel (Esc)");
+        SearchPlaceholder.Text = LocalizationService.T(
+            "Поиск приложений и папок...",
+            "Search apps and folders...");
+        if (SearchClearBtn is not null)
+            SearchClearBtn.ToolTip = LocalizationService.T("Очистить поиск", "Clear search");
+        ThisPcBorder.ToolTip = LocalizationService.T("Открыть Этот компьютер", "Open This PC");
+        ThisPcText.Text = LocalizationService.T("Компьютер", "This PC");
+        TrashDropBorder.ToolTip = LocalizationService.T(
+            "Перетащите файл или ярлык сюда, чтобы отправить в корзину. ПКМ — очистить.",
+            "Drag a file or shortcut here to recycle or remove it. Right-click to empty.");
+        if (TrashOpenMenuItem is not null)
+            TrashOpenMenuItem.Header = LocalizationService.T("Открыть корзину", "Open Recycle Bin");
+        if (TrashEmptyMenuItem is not null)
+            TrashEmptyMenuItem.Header = LocalizationService.T("Очистить корзину", "Empty Recycle Bin");
+    }
+
     private void UpdatePinVisual()
     {
         PinBtn.Background = _config.IsPinned
             ? new SolidColorBrush(Color.FromArgb(0x45, _accentColor.R, _accentColor.G, _accentColor.B))
             : new SolidColorBrush(Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
         PinBtn.ToolTip = _config.IsPinned
-            ? "Закреплено (поверх обычных окон, прячется за полноэкранными играми)"
-            : "Закрепить панель на рабочем столе";
+            ? LocalizationService.T(
+                "Закреплено (поверх обычных окон, прячется за полноэкранными играми)",
+                "Pinned (stays above regular windows, hides behind fullscreen games)")
+            : LocalizationService.T(
+                "Закрепить панель на рабочем столе",
+                "Pin panel to desktop");
     }
 
     private void PositionPanel()
@@ -459,10 +496,14 @@ public partial class DockPanelWindow : Window
         }
     }
 
+    private void SearchClear_Click(object sender, RoutedEventArgs e) => SearchBox.Clear();
+
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         _searchQuery = (SearchBox.Text ?? string.Empty).Trim();
         SearchPlaceholder.Visibility = string.IsNullOrEmpty(_searchQuery) ? Visibility.Visible : Visibility.Collapsed;
+        if (SearchClearBtn is not null)
+            SearchClearBtn.Visibility = string.IsNullOrEmpty(_searchQuery) ? Visibility.Collapsed : Visibility.Visible;
         RebuildGroups();
     }
 
@@ -477,17 +518,17 @@ public partial class DockPanelWindow : Window
     private void PanelIconButton_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu();
-        AddLayoutOption(menu, "Сетка", LayoutTheme.Grid);
-        AddLayoutOption(menu, "Список", LayoutTheme.List);
-        AddLayoutOption(menu, "Компактный (только иконки)", LayoutTheme.Compact);
-        AddLayoutOption(menu, "Плитки Windows 11", LayoutTheme.Tiles);
+        AddLayoutOption(menu, LocalizationService.T("Сетка", "Grid"), LayoutTheme.Grid);
+        AddLayoutOption(menu, LocalizationService.T("Список", "List"), LayoutTheme.List);
+        AddLayoutOption(menu, LocalizationService.T("Компактный (только иконки)", "Compact (icons only)"), LayoutTheme.Compact);
+        AddLayoutOption(menu, LocalizationService.T("Плитки Windows 11", "Windows 11 Tiles"), LayoutTheme.Tiles);
         menu.Items.Add(new Separator());
 
-        var settingsItem = new MenuItem { Header = "Настройки..." };
+        var settingsItem = new MenuItem { Header = LocalizationService.T("Настройки...", "Settings...") };
         settingsItem.Click += (_, _) => _openSettings();
         menu.Items.Add(settingsItem);
 
-        var exitItem = new MenuItem { Header = "Выйти из EdgeDock" };
+        var exitItem = new MenuItem { Header = LocalizationService.T("Выйти из EdgeDock", "Exit EdgeDock") };
         exitItem.Click += (_, _) => _exitApp();
         menu.Items.Add(exitItem);
 
@@ -630,9 +671,285 @@ public partial class DockPanelWindow : Window
         StatusRamText.Text = $"RAM: {ram}%";
         StatusCpuText.Foreground = _secondaryText;
         StatusRamText.Foreground = _secondaryText;
+
+        double barMaxW = Math.Max(40, (ActualWidth > 0 ? ActualWidth : _config.PanelWidth) - 56) / 2.0 - 6;
+        if (StatusCpuFill is not null)
+        {
+            StatusCpuFill.Width = barMaxW * (cpu / 100.0);
+            StatusCpuFill.Background = cpu >= 90
+                ? new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B))
+                : cpu >= 75
+                    ? new SolidColorBrush(Color.FromRgb(0xFF, 0xB8, 0x4D))
+                    : _accentBrush;
+        }
+        if (StatusRamFill is not null)
+        {
+            StatusRamFill.Width = barMaxW * (ram / 100.0);
+            StatusRamFill.Background = ram >= 90
+                ? new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B))
+                : ram >= 80
+                    ? new SolidColorBrush(Color.FromRgb(0xFF, 0xB8, 0x4D))
+                    : _accentBrush;
+        }
         StatusBarBorder.Background = _isDark
             ? new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF))
             : new SolidColorBrush(Color.FromArgb(0x10, 0x00, 0x00, 0x00));
+    }
+
+    private void RebuildDrivesSection()
+    {
+        if (DrivesContainer is null) return;
+        DrivesContainer.Children.Clear();
+
+        if (!_config.ShowDrivesSection || !string.IsNullOrWhiteSpace(_searchQuery))
+            return;
+
+        DriveInfo[] drives;
+        try
+        {
+            drives = DriveInfo.GetDrives()
+                .Where(d => d.IsReady && (d.DriveType == DriveType.Fixed || d.DriveType == DriveType.Removable))
+                .OrderBy(d => d.DriveType == DriveType.Removable ? 0 : 1)
+                .ThenBy(d => d.Name)
+                .ToArray();
+        }
+        catch { return; }
+
+        if (drives.Length == 0) return;
+
+        var card = new Border
+        {
+            Background = _groupBg,
+            BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(1.5),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(7, 6, 7, 6),
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+
+        var root = new StackPanel();
+        var header = new Grid { Margin = new Thickness(2, 0, 2, _drivesExpanded ? 5 : 0) };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var hdrIcon = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse("M4,6 C4,4.9 4.9,4 6,4 L18,4 C19.1,4 20,4.9 20,6 L20,18 C20,19.1 19.1,20 18,20 L6,20 C4.9,20 4,19.1 4,18 Z M7,15 L17,15 M15,17.5 A1,1 0 1 1 15.01,17.5"),
+            Stroke = _accentBrush,
+            StrokeThickness = 1.6,
+            Width = 14, Height = 14,
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(hdrIcon, 0);
+        header.Children.Add(hdrIcon);
+
+        int usbCount = drives.Count(d => d.DriveType == DriveType.Removable);
+        string drivesBase = LocalizationService.T("Диски и USB", "Drives & USB");
+        string titleText = usbCount > 0 ? $"{drivesBase} ({usbCount} USB)" : drivesBase;
+        var hdrLabel = new TextBlock
+        {
+            Text = titleText,
+            Foreground = _primaryText,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(7, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(hdrLabel, 1);
+        header.Children.Add(hdrLabel);
+
+        var toggleBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["FluentIconButton"],
+            Content = _drivesExpanded ? "▾" : "▸",
+            Width = 22, Height = 22,
+            FontSize = 11,
+            Foreground = _secondaryText
+        };
+        toggleBtn.Click += (_, _) =>
+        {
+            _drivesExpanded = !_drivesExpanded;
+            RebuildDrivesSection();
+        };
+        Grid.SetColumn(toggleBtn, 2);
+        header.Children.Add(toggleBtn);
+        root.Children.Add(header);
+
+        if (_drivesExpanded)
+        {
+            foreach (var d in drives)
+            {
+                bool isUsb = d.DriveType == DriveType.Removable;
+                string letter = d.Name.TrimEnd('\\');
+                string label = string.IsNullOrWhiteSpace(d.VolumeLabel)
+                    ? (isUsb
+                        ? LocalizationService.T("USB-накопитель", "USB Drive")
+                        : LocalizationService.T("Локальный диск", "Local Disk"))
+                    : d.VolumeLabel;
+
+                double totalGb = d.TotalSize / (1024.0 * 1024 * 1024);
+                double freeGb = d.TotalFreeSpace / (1024.0 * 1024 * 1024);
+                double usedRatio = totalGb > 0 ? Math.Clamp((totalGb - freeGb) / totalGb, 0, 1) : 0;
+
+                var driveRow = new Border
+                {
+                    Background = _isDark
+                        ? new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF))
+                        : new SolidColorBrush(Color.FromArgb(0x0E, 0x00, 0x00, 0x00)),
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(8, 5, 8, 5),
+                    Margin = new Thickness(0, 2, 0, 2),
+                    Cursor = Cursors.Hand,
+                    AllowDrop = true,
+                    ToolTip = LocalizationService.T(
+                        $"{label} ({letter}) — свободно {freeGb:F1} ГБ из {totalGb:F1} ГБ\nПеретащите файл сюда, чтобы скопировать на диск.",
+                        $"{label} ({letter}) — {freeGb:F1} GB free of {totalGb:F1} GB\nDrag a file here to copy it to this drive.") 
+                };
+
+                var rowStack = new StackPanel();
+                var topLine = new Grid();
+                topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var badge = new TextBlock
+                {
+                    Text = isUsb ? "USB" : letter,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = isUsb ? new SolidColorBrush(Win11Interop.GetContrastTextColor(_accentColor)) : _primaryText,
+                    Margin = new Thickness(0)
+                };
+                var badgeBg = new Border
+                {
+                    Background = isUsb ? _accentBrush : new SolidColorBrush(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF)),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    Margin = new Thickness(0, 0, 7, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = badge
+                };
+                Grid.SetColumn(badgeBg, 0);
+                topLine.Children.Add(badgeBg);
+
+                var nameTxt = new TextBlock
+                {
+                    Text = isUsb ? $"{label} ({letter})" : label,
+                    Foreground = _primaryText,
+                    FontSize = 11.5,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(nameTxt, 1);
+                topLine.Children.Add(nameTxt);
+
+                var freeTxt = new TextBlock
+                {
+                    Text = LocalizationService.T($"{freeGb:F1} ГБ", $"{freeGb:F1} GB"),
+                    Foreground = _secondaryText,
+                    FontSize = 10.5,
+                    Margin = new Thickness(6, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(freeTxt, 2);
+                topLine.Children.Add(freeTxt);
+                rowStack.Children.Add(topLine);
+
+                var track = new Border
+                {
+                    Height = 3,
+                    CornerRadius = new CornerRadius(2),
+                    Background = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF)),
+                    Margin = new Thickness(0, 4, 0, 0),
+                    ClipToBounds = true
+                };
+                var fillColor = usedRatio >= 0.92
+                    ? Color.FromRgb(0xFF, 0x6B, 0x6B)
+                    : usedRatio >= 0.80
+                        ? Color.FromRgb(0xFF, 0xB8, 0x4D)
+                        : _accentColor;
+                double trackW = Math.Max(120, _config.PanelWidth - 78);
+                track.Child = new Border
+                {
+                    Height = 3,
+                    Width = trackW * usedRatio,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    CornerRadius = new CornerRadius(2),
+                    Background = new SolidColorBrush(fillColor)
+                };
+                rowStack.Children.Add(track);
+                driveRow.Child = rowStack;
+
+                string rootPath = d.Name;
+                driveRow.MouseEnter += (_, _) => driveRow.Background = _cardHover;
+                driveRow.MouseLeave += (_, _) => driveRow.Background = _isDark
+                    ? new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF))
+                    : new SolidColorBrush(Color.FromArgb(0x0E, 0x00, 0x00, 0x00));
+                driveRow.MouseLeftButtonUp += (_, _) => LaunchPath(rootPath);
+
+                driveRow.DragOver += (_, e) =>
+                {
+                    _isDraggingOver = true;
+                    _hideTimer.Stop();
+                    e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+                    driveRow.Background = new SolidColorBrush(Color.FromArgb(0x38, _accentColor.R, _accentColor.G, _accentColor.B));
+                    e.Handled = true;
+                };
+                driveRow.DragLeave += (_, _) => driveRow.Background = _isDark
+                    ? new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF))
+                    : new SolidColorBrush(Color.FromArgb(0x0E, 0x00, 0x00, 0x00));
+                driveRow.Drop += async (_, e) =>
+                {
+                    _isDraggingOver = false;
+                    driveRow.Background = _isDark
+                        ? new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF))
+                        : new SolidColorBrush(Color.FromArgb(0x0E, 0x00, 0x00, 0x00));
+                    if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files)
+                    {
+                        await System.Threading.Tasks.Task.Run(() =>
+                        {
+                            foreach (var src in files)
+                            {
+                                try
+                                {
+                                    if (File.Exists(src))
+                                        File.Copy(src, Path.Combine(rootPath, Path.GetFileName(src)), overwrite: false);
+                                }
+                                catch { }
+                            }
+                        });
+                        RebuildDrivesSection();
+                    }
+                    e.Handled = true;
+                };
+
+                var ctx = new ContextMenu();
+                var openMi = new MenuItem { Header = LocalizationService.T("Открыть диск", "Open drive") };
+                openMi.Click += (_, _) => LaunchPath(rootPath);
+                ctx.Items.Add(openMi);
+                if (isUsb)
+                {
+                    ctx.Items.Add(new Separator());
+                    var ejectMi = new MenuItem { Header = LocalizationService.T("Безопасное извлечение", "Safely eject") };
+                    ejectMi.Click += (_, _) =>
+                    {
+                        bool ok = Win11Interop.TryEjectDrive(rootPath);
+                        if (ok) RebuildDrivesSection();
+                    };
+                    ctx.Items.Add(ejectMi);
+                }
+                ctx.Opened += (_, _) => { _isDialogOpen = true; _hideTimer.Stop(); };
+                ctx.Closed += (_, _) => { _isDialogOpen = false; ScheduleHideIfNeeded(); };
+                driveRow.ContextMenu = ctx;
+
+                root.Children.Add(driveRow);
+            }
+        }
+
+        card.Child = root;
+        DrivesContainer.Children.Add(card);
     }
 
     private void RebuildProfilesBar()
@@ -669,10 +986,10 @@ public partial class DockPanelWindow : Window
             };
 
             var pMenu = new ContextMenu();
-            var renItem = new MenuItem { Header = "Переименовать профиль" };
+            var renItem = new MenuItem { Header = LocalizationService.T("Переименовать профиль", "Rename profile") };
             renItem.Click += (_, _) =>
             {
-                string? newName = PromptText("Переименовать профиль", "Название профиля:", captured.Name);
+                string? newName = PromptText(LocalizationService.T("Переименовать профиль", "Rename profile"), LocalizationService.T("Название профиля:", "Profile name:"), captured.Name);
                 if (!string.IsNullOrWhiteSpace(newName))
                 {
                     captured.Name = newName.Trim();
@@ -685,7 +1002,7 @@ public partial class DockPanelWindow : Window
             if (_config.Profiles.Count > 1)
             {
                 pMenu.Items.Add(new Separator());
-                var delItem = new MenuItem { Header = "Удалить профиль" };
+                var delItem = new MenuItem { Header = LocalizationService.T("Удалить профиль", "Delete profile") };
                 delItem.Click += (_, _) =>
                 {
                     _config.Profiles.Remove(captured);
@@ -708,7 +1025,7 @@ public partial class DockPanelWindow : Window
         {
             Style = (Style)Application.Current.Resources["FluentIconButton"],
             Content = "+",
-            ToolTip = "Создать новый профиль",
+            ToolTip = LocalizationService.T("Создать новый профиль", "Create new profile"),
             Width = 24,
             Height = 24,
             FontSize = 13,
@@ -717,12 +1034,12 @@ public partial class DockPanelWindow : Window
         };
         addProfBtn.Click += (_, _) =>
         {
-            string? name = PromptText("Новый профиль", "Введите название профиля (например, Работа):", string.Empty);
+            string? name = PromptText(LocalizationService.T("Новый профиль", "New profile"), LocalizationService.T("Введите название профиля (например, Работа):", "Enter profile name (e.g., Work):"), string.Empty);
             if (string.IsNullOrWhiteSpace(name)) return;
             var np = new DockProfile
             {
                 Name = name.Trim(),
-                Groups = new List<ShortcutGroup> { new() { Name = "Общее", IconKey = "folder", IsExpanded = true } }
+                Groups = new List<ShortcutGroup> { new() { Name = LocalizationService.T("Общее", "General"), IconKey = "folder", IsExpanded = true } }
             };
             _config.Profiles.Add(np);
             _config.SwitchProfile(np.Id);
@@ -757,19 +1074,21 @@ public partial class DockPanelWindow : Window
             var tb = new TextBox
             {
                 Text = defaultText,
-                Height = 28,
-                Padding = new Thickness(6, 3, 6, 3),
+                Height = 30,
+                Padding = new Thickness(8, 4, 8, 4),
                 Background = new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1D)),
                 Foreground = Brushes.White,
                 CaretBrush = Brushes.White,
                 BorderBrush = _accentBrush,
-                BorderThickness = new Thickness(1)
+                BorderThickness = new Thickness(1),
+                VerticalContentAlignment = VerticalAlignment.Center
             };
             root.Children.Add(tb);
 
             var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
             var ok = new Button
             {
+                Style = (Style)Application.Current.Resources["FluentIconButton"],
                 Content = "OK",
                 Width = 72,
                 Height = 28,
@@ -783,7 +1102,8 @@ public partial class DockPanelWindow : Window
             ok.Click += (_, _) => { dlg.DialogResult = true; dlg.Close(); };
             var cancel = new Button
             {
-                Content = "Отмена",
+                Style = (Style)Application.Current.Resources["FluentIconButton"],
+                Content = LocalizationService.T("Отмена", "Cancel"),
                 Width = 72,
                 Height = 28,
                 Background = new SolidColorBrush(Color.FromRgb(0x36, 0x36, 0x3C)),
@@ -832,7 +1152,7 @@ public partial class DockPanelWindow : Window
                 SearchBox.Clear();
             };
             _spotlightPrimaryAction = copyAction;
-            SpotlightContainer.Children.Add(CreateSpotlightCard($"= {calcResult}", "Нажмите Enter, чтобы скопировать результат", copyAction));
+            SpotlightContainer.Children.Add(CreateSpotlightCard($"= {calcResult}", LocalizationService.T("Нажмите Enter, чтобы скопировать результат", "Press Enter to copy result"), copyAction));
             return;
         }
 
@@ -842,7 +1162,7 @@ public partial class DockPanelWindow : Window
             string fullUrl = _searchQuery.Contains("://", StringComparison.Ordinal) ? _searchQuery : "https://" + _searchQuery;
             Action openUrlAction = () => LaunchUrl(fullUrl);
             _spotlightPrimaryAction = openUrlAction;
-            SpotlightContainer.Children.Add(CreateSpotlightCard($"Открыть {fullUrl}", "Нажмите Enter для перехода в браузер", openUrlAction));
+            SpotlightContainer.Children.Add(CreateSpotlightCard(LocalizationService.T($"Открыть {fullUrl}", $"Open {fullUrl}"), LocalizationService.T("Нажмите Enter для перехода в браузер", "Press Enter to open in browser"), openUrlAction));
             return;
         }
 
@@ -928,6 +1248,7 @@ public partial class DockPanelWindow : Window
     private void RebuildGroups()
     {
         UpdateSpotlightResults();
+        RebuildDrivesSection();
         GroupsContainer.Children.Clear();
 
         for (int idx = 0; idx < _config.Groups.Count; idx++)
@@ -966,7 +1287,7 @@ public partial class DockPanelWindow : Window
                 Style = (Style)Application.Current.Resources["FluentIconButton"],
                 Width = 26,
                 Height = 26,
-                ToolTip = "Сменить иконку группы",
+                ToolTip = LocalizationService.T("Сменить иконку группы", "Change group icon"),
                 Content = new System.Windows.Shapes.Path
                 {
                     Data = IconPackService.GetGeometry(group.IconKey),
@@ -1041,8 +1362,8 @@ public partial class DockPanelWindow : Window
                 FontSize = 13,
                 Foreground = _secondaryText,
                 ToolTip = string.IsNullOrWhiteSpace(group.LinkedFolderPath)
-                    ? "Добавить приложение или папку"
-                    : "Открыть привязанную папку"
+                    ? LocalizationService.T("Добавить приложение или папку", "Add app or folder")
+                    : LocalizationService.T("Открыть привязанную папку", "Open linked folder") 
             };
             addBtn.Click += (_, _) =>
             {
@@ -1097,15 +1418,34 @@ public partial class DockPanelWindow : Window
 
                 if (items.Count == 0)
                 {
-                    itemsPanel.Children.Add(new TextBlock
+                    if (string.IsNullOrWhiteSpace(group.LinkedFolderPath))
                     {
-                        Text = string.IsNullOrWhiteSpace(group.LinkedFolderPath)
-                            ? "Пусто — перетащите сюда или нажмите +"
-                            : "Папка пуста",
-                        FontSize = 10.5,
-                        Foreground = _secondaryText,
-                        Margin = new Thickness(6, 4, 6, 4)
-                    });
+                        var quickAdd = new Button
+                        {
+                            Style = (Style)Application.Current.Resources["FluentIconButton"],
+                            Content = LocalizationService.T("+ Добавить приложение", "+ Add app"),
+                            FontSize = 11,
+                            Padding = new Thickness(10, 5, 10, 5),
+                            Margin = new Thickness(4, 3, 4, 3),
+                            Background = _isDark
+                                ? new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF))
+                                : new SolidColorBrush(Color.FromArgb(0x10, 0x00, 0x00, 0x00)),
+                            Foreground = _secondaryText
+                        };
+                        quickAdd.Click += (_, _) => OpenAppPickerForGroup(group);
+                        itemsPanel = new StackPanel();
+                        itemsPanel.Children.Add(quickAdd);
+                    }
+                    else
+                    {
+                        itemsPanel.Children.Add(new TextBlock
+                        {
+                            Text = LocalizationService.T("Папка пуста", "Folder is empty"),
+                            FontSize = 10.5,
+                            Foreground = _secondaryText,
+                            Margin = new Thickness(6, 4, 6, 4)
+                        });
+                    }
                 }
                 else
                 {
@@ -1184,7 +1524,7 @@ public partial class DockPanelWindow : Window
                 Width = 36,
                 Height = 36,
                 Margin = new Thickness(4),
-                ToolTip = opt.Label,
+                ToolTip = IconPackService.GetLocalizedLabel(opt.Key),
                 Background = string.Equals(group.IconKey, opt.Key, StringComparison.OrdinalIgnoreCase)
                     ? new SolidColorBrush(Color.FromArgb(0x45, _accentColor.R, _accentColor.G, _accentColor.B))
                     : new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)),
@@ -1307,7 +1647,7 @@ public partial class DockPanelWindow : Window
             default: // Grid (равномерные колонки + подпись до 2 строк)
                 btn.HorizontalAlignment = HorizontalAlignment.Stretch;
                 btn.VerticalAlignment = VerticalAlignment.Top;
-                btn.Padding = new Thickness(3, 5, 3, 5);
+                btn.Padding = new Thickness(3, 5, 3, 8);
                 var gridStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top };
                 gridStack.Children.Add(iconImg);
                 gridStack.Children.Add(new TextBlock
@@ -1369,18 +1709,18 @@ public partial class DockPanelWindow : Window
         }
 
         var ctx = new ContextMenu();
-        var openItem = new MenuItem { Header = "Открыть" };
+        var openItem = new MenuItem { Header = LocalizationService.T("Открыть", "Open") };
         openItem.Click += (_, _) => { if (item.IsUrl) LaunchUrl(item.TargetPath); else LaunchPath(item.TargetPath, item.Arguments, item); };
         ctx.Items.Add(openItem);
 
         if (!item.IsFolder && !item.IsUrl)
         {
-            var runAdminItem = new MenuItem { Header = "Запустить от имени администратора" };
+            var runAdminItem = new MenuItem { Header = LocalizationService.T("Запустить от имени администратора", "Run as administrator") };
             runAdminItem.Click += (_, _) => LaunchAsAdmin(item.TargetPath, item.Arguments);
             ctx.Items.Add(runAdminItem);
         }
 
-        var revealItem = new MenuItem { Header = "Показать в проводнике" };
+        var revealItem = new MenuItem { Header = LocalizationService.T("Показать в проводнике", "Show in Explorer") };
         revealItem.Click += (_, _) => RevealInExplorer(item.TargetPath);
         ctx.Items.Add(revealItem);
 
@@ -1388,7 +1728,7 @@ public partial class DockPanelWindow : Window
         {
             if (_config.Groups.Count > 1)
             {
-                var moveMenu = new MenuItem { Header = "Переместить в группу" };
+                var moveMenu = new MenuItem { Header = LocalizationService.T("Переместить в группу", "Move to group") };
                 foreach (var target in _config.Groups.Where(g => g != group && string.IsNullOrWhiteSpace(g.LinkedFolderPath)))
                 {
                     var mi = new MenuItem { Header = target.Name };
@@ -1406,7 +1746,7 @@ public partial class DockPanelWindow : Window
             }
 
             ctx.Items.Add(new Separator());
-            var removeItem = new MenuItem { Header = "Удалить из группы" };
+            var removeItem = new MenuItem { Header = LocalizationService.T("Удалить из группы", "Remove from group") };
             removeItem.Click += (_, _) =>
             {
                 DeleteManagedShortcutIfOwned(item.TargetPath);
@@ -1428,20 +1768,20 @@ public partial class DockPanelWindow : Window
     {
         var menu = new ContextMenu();
 
-        var renameItem = new MenuItem { Header = "Переименовать" };
+        var renameItem = new MenuItem { Header = LocalizationService.T("Переименовать", "Rename") };
         renameItem.Click += (_, _) => StartInlineRename(titleHost, nameText, group);
         menu.Items.Add(renameItem);
 
         if (string.IsNullOrWhiteSpace(group.LinkedFolderPath))
         {
-            var addItem = new MenuItem { Header = "Добавить приложение / папку..." };
+            var addItem = new MenuItem { Header = LocalizationService.T("Добавить приложение / папку...", "Add app / folder...") };
             addItem.Click += (_, _) => OpenAppPickerForGroup(group);
             menu.Items.Add(addItem);
 
-            var addUrlItem = new MenuItem { Header = "Добавить сайт (URL)..." };
+            var addUrlItem = new MenuItem { Header = LocalizationService.T("Добавить сайт (URL)...", "Add website (URL)...") };
             addUrlItem.Click += async (_, _) =>
             {
-                string? rawUrl = PromptText("Добавить сайт", "Адрес сайта (например, github.com):", string.Empty);
+                string? rawUrl = PromptText(LocalizationService.T("Добавить сайт", "Add website"), LocalizationService.T("Адрес сайта (например, github.com):", "Website URL (e.g., github.com):"), string.Empty);
                 if (string.IsNullOrWhiteSpace(rawUrl)) return;
                 string fullUrl = rawUrl.Trim().Contains("://", StringComparison.Ordinal) ? rawUrl.Trim() : "https://" + rawUrl.Trim();
                 string defaultName = Uri.TryCreate(fullUrl, UriKind.Absolute, out var u) ? u.Host.Replace("www.", "") : fullUrl;
@@ -1467,13 +1807,13 @@ public partial class DockPanelWindow : Window
             };
             menu.Items.Add(addUrlItem);
 
-            var linkItem = new MenuItem { Header = "Привязать папку (live-синхронизация)..." };
+            var linkItem = new MenuItem { Header = LocalizationService.T("Привязать папку (live-синхронизация)...", "Link folder (live sync)...") };
             linkItem.Click += (_, _) =>
             {
                 _isDialogOpen = true;
                 try
                 {
-                    var dlg = new OpenFolderDialog { Title = "Выберите папку для live-синхронизации" };
+                    var dlg = new OpenFolderDialog { Title = LocalizationService.T("Выберите папку для live-синхронизации", "Select a folder for live sync") };
                     if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
                     {
                         group.LinkedFolderPath = dlg.FolderName;
@@ -1489,7 +1829,7 @@ public partial class DockPanelWindow : Window
         }
         else
         {
-            var unlinkItem = new MenuItem { Header = "Отвязать папку" };
+            var unlinkItem = new MenuItem { Header = LocalizationService.T("Отвязать папку", "Unlink folder") };
             unlinkItem.Click += (_, _) =>
             {
                 group.LinkedFolderPath = null;
@@ -1502,7 +1842,7 @@ public partial class DockPanelWindow : Window
 
         if (index > 0)
         {
-            var upItem = new MenuItem { Header = "Переместить вверх ▲" };
+            var upItem = new MenuItem { Header = LocalizationService.T("Переместить вверх ▲", "Move up ▲") };
             upItem.Click += (_, _) =>
             {
                 (_config.Groups[index - 1], _config.Groups[index]) = (_config.Groups[index], _config.Groups[index - 1]);
@@ -1514,7 +1854,7 @@ public partial class DockPanelWindow : Window
 
         if (index < _config.Groups.Count - 1)
         {
-            var downItem = new MenuItem { Header = "Переместить вниз ▼" };
+            var downItem = new MenuItem { Header = LocalizationService.T("Переместить вниз ▼", "Move down ▼") };
             downItem.Click += (_, _) =>
             {
                 (_config.Groups[index + 1], _config.Groups[index]) = (_config.Groups[index], _config.Groups[index + 1]);
@@ -1525,7 +1865,7 @@ public partial class DockPanelWindow : Window
         }
 
         menu.Items.Add(new Separator());
-        var deleteItem = new MenuItem { Header = "Удалить группу" };
+        var deleteItem = new MenuItem { Header = LocalizationService.T("Удалить группу", "Delete group") };
         deleteItem.Click += (_, _) =>
         {
             _config.Groups.Remove(group);
@@ -1660,7 +2000,7 @@ public partial class DockPanelWindow : Window
             }
             else
             {
-                MessageBox.Show($"Файл или ярлык не найден:\n{path}\n\nУдалите его из панели или добавьте заново.", "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(LocalizationService.T($"Файл или ярлык не найден:\n{path}\n\nУдалите его из панели или добавьте заново.", $"File or shortcut not found:\n{path}\n\nRemove it from the panel or add it again."), "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
         }
@@ -1698,7 +2038,7 @@ public partial class DockPanelWindow : Window
                 catch { }
             }
 
-            MessageBox.Show($"Не удалось открыть:\n{firstEx.Message}", "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(LocalizationService.T($"Не удалось открыть:\n{firstEx.Message}", $"Failed to open:\n{firstEx.Message}"), "EdgeDock", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -1738,7 +2078,7 @@ public partial class DockPanelWindow : Window
         int num = _config.Groups.Count + 1;
         var newGroup = new ShortcutGroup
         {
-            Name = $"Группа {num}",
+            Name = LocalizationService.T($"Группа {num}", $"Group {num}"),
             IconKey = "folder",
             IsExpanded = true
         };
@@ -1788,7 +2128,7 @@ public partial class DockPanelWindow : Window
         var target = _config.Groups.FirstOrDefault(g => string.IsNullOrWhiteSpace(g.LinkedFolderPath));
         if (target is null)
         {
-            target = new ShortcutGroup { Name = "Общее", IconKey = "folder", IsExpanded = true };
+            target = new ShortcutGroup { Name = LocalizationService.T("Общее", "General"), IconKey = "folder", IsExpanded = true };
             _config.Groups.Add(target);
         }
 
@@ -1974,7 +2314,7 @@ public partial class DockPanelWindow : Window
     {
         if (TrashText is null || TrashDropBorder is null) return;
         long count = Win11Interop.GetRecycleBinItemCount();
-        TrashText.Text = count > 0 ? $"Корзина ({count})" : "Корзина";
+        TrashText.Text = count > 0 ? LocalizationService.T($"Корзина ({count})", $"Trash ({count})") : LocalizationService.T("Корзина", "Trash");
         TrashDropBorder.Background = count > 0
             ? new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0x6B, 0x6B))
             : new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0x6B, 0x6B));
