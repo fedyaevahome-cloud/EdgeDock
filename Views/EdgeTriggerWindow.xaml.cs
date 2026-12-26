@@ -12,8 +12,11 @@ public partial class EdgeTriggerWindow : Window
     private AppConfig _config;
     private readonly Action _onTrigger;
     private readonly DispatcherTimer _openDelayTimer;
+    private readonly DispatcherTimer _fullscreenTimer;
     private bool _allowClose;
     private bool _isPreviewMode;
+    private bool _isHiddenByFullscreen;
+    private bool _shouldBeVisible = true;
 
     public EdgeTriggerWindow(AppConfig config, Action onTrigger)
     {
@@ -33,6 +36,12 @@ public partial class EdgeTriggerWindow : Window
             _onTrigger();
         };
 
+        _fullscreenTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(900)
+        };
+        _fullscreenTimer.Tick += (_, _) => SyncFullscreenVisibility();
+
         SourceInitialized += (_, _) => Win11Interop.HideFromAltTab(this, noActivate: true);
         MouseLeave += (_, _) => _openDelayTimer.Stop();
         Closing += (_, e) =>
@@ -41,11 +50,58 @@ public partial class EdgeTriggerWindow : Window
         };
     }
 
+    private void UpdateFullscreenTimerState()
+    {
+        if (_config.IgnoreFullscreenApps && !_isPreviewMode)
+        {
+            if (!_fullscreenTimer.IsEnabled)
+                _fullscreenTimer.Start();
+            SyncFullscreenVisibility();
+        }
+        else
+        {
+            if (_fullscreenTimer.IsEnabled)
+                _fullscreenTimer.Stop();
+            if (_isHiddenByFullscreen)
+            {
+                _isHiddenByFullscreen = false;
+                Topmost = true;
+                if (_shouldBeVisible && !IsVisible)
+                    Show();
+            }
+        }
+    }
+
+    private void SyncFullscreenVisibility()
+    {
+        if (_isPreviewMode || !_config.IgnoreFullscreenApps) return;
+
+        bool fs = Win11Interop.IsFullscreenAppActive();
+        if (fs && !_isHiddenByFullscreen)
+        {
+            _isHiddenByFullscreen = true;
+            _openDelayTimer.Stop();
+            Topmost = false;
+            if (IsVisible) Hide();
+        }
+        else if (!fs && _isHiddenByFullscreen)
+        {
+            _isHiddenByFullscreen = false;
+            Topmost = true;
+            if (_shouldBeVisible)
+            {
+                UpdatePosition();
+                if (!IsVisible) Show();
+            }
+        }
+    }
+
     public void UpdateConfig(AppConfig config)
     {
         _config = config;
         _openDelayTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(_config.TriggerOpenDelayMs, 0, 1000));
         UpdatePosition();
+        UpdateFullscreenTimerState();
     }
 
     public void UpdatePosition()
@@ -67,7 +123,8 @@ public partial class EdgeTriggerWindow : Window
             : HorizontalAlignment.Right;
 
         var accent = Win11Interop.ParseHexColor(_config.AccentColorHex, Color.FromRgb(0x60, 0xCD, 0xFF));
-        PillIndicator.Background = new SolidColorBrush(Color.FromArgb(0xCC, accent.R, accent.G, accent.B));
+        byte alpha = _isPreviewMode ? (byte)0xCC : (byte)0x55;
+        PillIndicator.Background = new SolidColorBrush(Color.FromArgb(alpha, accent.R, accent.G, accent.B));
     }
 
     public void SetPreviewMode(bool active)
@@ -75,23 +132,32 @@ public partial class EdgeTriggerWindow : Window
         _isPreviewMode = active;
         if (active)
         {
+            _isHiddenByFullscreen = false;
+            Topmost = true;
             UpdatePosition();
             if (!IsVisible) Show();
         }
+        else
+        {
+            UpdatePosition();
+        }
+        UpdateFullscreenTimerState();
     }
 
     public void SetTriggerVisible(bool visible)
     {
+        _shouldBeVisible = visible;
         if (visible || _isPreviewMode)
         {
             UpdatePosition();
-            if (!IsVisible) Show();
+            if (!_isHiddenByFullscreen && !IsVisible) Show();
         }
         else
         {
             _openDelayTimer.Stop();
             if (IsVisible) Hide();
         }
+        UpdateFullscreenTimerState();
     }
 
     private void Window_MouseEnter(object sender, MouseEventArgs e)
@@ -131,6 +197,7 @@ public partial class EdgeTriggerWindow : Window
     public void ShutdownCleanly()
     {
         _openDelayTimer.Stop();
+        _fullscreenTimer.Stop();
         _allowClose = true;
         Close();
     }

@@ -425,7 +425,7 @@
                     <Border Background="#2A2A2D" CornerRadius="10" Padding="14">
                         <StackPanel>
                             <TextBlock x:Name="AboutTitleText" Text="О программе" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                            <TextBlock x:Name="AppVersionText" Text="EdgeDock v3.7.1" FontSize="12.5" Foreground="#D4D4DC" Margin="0,0,0,4"/>
+                            <TextBlock x:Name="AppVersionText" Text="EdgeDock v3.7.2" FontSize="12.5" Foreground="#D4D4DC" Margin="0,0,0,4"/>
                             <TextBlock FontSize="12" Foreground="#B4B4BE" Margin="0,0,0,3">
                                 <Run x:Name="DeveloperRun" Text="Разработчик: "/>
                                 <Hyperlink NavigateUri="https://github.com/fedyaevahome-cloud/EdgeDock" Foreground="#60CDFF" RequestNavigate="AboutLink_RequestNavigate">
